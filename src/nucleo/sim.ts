@@ -149,6 +149,7 @@ export class Simulacao {
     const m = this.m
     if (m.fase !== FASE_PREP) return
     m.fase = FASE_COMBATE
+    m.passoSurto = m.passo
     soltarFocos(m)
     m.contarPopulacao()
     m.versaoEstruturas++
@@ -236,7 +237,7 @@ export class Simulacao {
     for (const g of m.guarnicoes) { mix(g.nivel); mix(g.pentes); mix(g.municao); mix(g.fogo); mix(g.ativa ? 1 : 0) }
     for (const a of m.armadilhas) { mix(a.tipo); mix(a.cargas); mix(a.ativa ? 1 : 0) }
     for (const v of m.ponteHp) mix(Math.round(v))
-    for (let b = 0; b < m.moradores.length; b++) if (m.moradores[b]) { mix(b); mix(m.moradores[b]); mix(m.fugindo[b]); mix(m.evacuando[b]) }
+    for (let b = 0; b < m.moradores.length; b++) if (m.moradores[b] || m.trancaHp[b]) { mix(b); mix(m.moradores[b]); mix(m.fugindo[b]); mix(m.evacuando[b]); mix(m.trancaHp[b]) }
     for (const j of m.jogadores) for (const v of j.melhorias) mix(v)
     mix(m.luzes.length)
     mix(m.passo); mix(m.tick); mix(m.infectados); mix(m.zumbisMortos)

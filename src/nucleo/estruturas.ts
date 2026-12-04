@@ -248,7 +248,7 @@ export function criarGuarnicao(m: Mundo, j: number, p: number, tipo: number, niv
   const gu: Guarnicao = ehMovel(tipo) ? novoEsquadrao(m, j, p, nivel) : {
     id: m.novoId(), predio: p, andar: nivel, tipo, dono: j, pentes: st.pentes + 2 * (m.jogadores[j]?.melhorias[U_PENTES] ?? 0), municao: st.pente, recarga: 0, soldados: [], ativa: true,
     movel: false, modo: 0, dx: 0, dy: 0, ax: pr.cx, ay: pr.cy, campo: null, campoCel: -1, calmo: 0, ameaca: 0, zx: 0, zy: 0,
-    nivel: 1, investido: st.custo, fogo: 0, fx: 0, fy: 0, campoVer: -1, cheio: 0, origem: 1, proxPatrulha: 0,
+    nivel: 1, investido: st.custo, fogo: 0, fx: 0, fy: 0, campoVer: -1, cheio: 0, origem: 1, proxPatrulha: 0, limpar: 0, patrulha: 0, dMelhor: Infinity, tMelhor: 0, tiros: 0, abates: 0, sinais: 0, reabastecer: 0, escolta: 0,
   }
   if (!gu.movel) m.guarnicoes.push(gu)
   else if (!emPrep) gu.modo = Q_ABRIGANDO

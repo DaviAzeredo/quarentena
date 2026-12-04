@@ -291,105 +291,123 @@ export function passoInteriores(m: Mundo): void {
     if (temZumbi) for (let k = a; k < z; k++) { const j = itens[k]; const t = e.tipo[j]; if (t === T_CIVIL || t === T_SOLDADO) alvos[nAlvos++] = j }
 
     for (let k = a; k < z; k++) {
+      // corpo por tipo em funcao propria: ramo raro que roda pela primeira vez desotimiza so ela, nao o laco
       const i = itens[k], t = e.tipo[i]
-      if (t === T_CIVIL) {
-        if (temZumbi || resgateVindo) {
-          if (zMin <= e.andar[i] + 1 || resgateVindo) e.alvo[i] = it.F
-          e.estado[i] = C_PANICO
-        }
-        if (rumoNivel(m, it, b, i, e.alvo[i])) {
-          if (!temZumbi) e.estado[i] = C_ABRIGADO
-          // espalha um pouco na laje
-          if (((i + m.passo) & 15) === 0) {
-            const j = it.janelas[mistura(i) % it.janelas.length]
-            e.vx[i] = it.cx(j); e.vy[i] = it.cy(j)
-          }
-          if (e.vx[i] !== 0) moverLaje(m, it, i, e.vx[i] - e.x[i], e.vy[i] - e.y[i], 0.6)
-        }
-      } else if (t === T_SOLDADO) {
-        const gu = m.guarnicoes.find((gg) => gg.id === e.alvo[i])
-        // o andar dele: esquadrao posto no predio espalhado (folego guarda o andar); o resto no andar da guarnicao
-        const base = gu ? (gu.movel && gu.origem === 1 ? Math.min(it.F, e.folego[i]) : gu.andar) : 0
-        const nivel = retoma || base > zMax ? base : Math.min(it.F, zMax + 1)
-        // alvo mudou depois de postado: volta a andar
-        if (e.estado[i] === S_POSTO && e.degrau[i] === 0 && e.andar[i] !== nivel) e.estado[i] = S_SUBINDO
-        if (gu && gu.movel && gu.modo === 6) {
-          // esquadrao descendo para voltar a rua
-          if (rumoNivel(m, it, b, i, 0)) {
-            const c = it.cel(e.x[i], e.y[i])
-            const kp = it.portasInt.indexOf(c)
-            if (kp >= 0 || it.distPorta[c] === 0 || it.distPorta[c] === INF) { sairPredio(m, i, b, Math.max(0, kp)); e.estado[i] = S_POSTO; e.timer[i] = 0 }
-            else seguirCampo(m, it, i, it.distPorta, VEL.soldado)
-          }
-          continue
-        }
-        if (e.estado[i] === S_SUBINDO) {
-          if (rumoNivel(m, it, b, i, nivel)) {
-            const slot = gu ? gu.soldados.indexOf(i) : 0
-            const jn = it.janelas[(mistura(b * 977 + slot * 131) + slot) % it.janelas.length]
-            const dx = it.cx(jn) - e.x[i], dy = it.cy(jn) - e.y[i]
-            if (dx * dx + dy * dy < 0.25) e.estado[i] = S_POSTO
-            else moverLaje(m, it, i, dx, dy, VEL.soldado)
-          }
-        }
-      } else if (t === T_ZUMBI) {
-        if (e.timer[i] > 0) { e.timer[i]--; continue }
-        if (e.estado[i] === Z_EMBOSCADA) {
-          // espera no terreo, perto da porta. Bote: alvo dentro do predio ou passando a 12 m da porta
-          if (nAlvos > 0) { e.estado[i] = Z_CACANDO; e.folego[i] = 1 }
-          else {
-            if (rumoNivel(m, it, b, i, 0) && ((i + m.passo) & 1) === 0 && alvoNaPorta(m, b)) {
-              e.estado[i] = Z_CACANDO; e.folego[i] = 1
-              sairPredio(m, i, b, 0)
-              if (m.eventos.length < 6000) m.eventos.push(6, e.x[i], e.y[i], 0)
-            }
-            continue
-          }
-        }
-        // alvo mais proximo no predio (so entre civis e soldados). Guarda o alvo e so
-        // revarre a cada 4 passos: predio cheio vira O(zumbis x alvos / 4)
-        let melhor = -1, dm = 1e9
-        const nz = nivelDe(m, i)
-        const mi = e.mira[i]
-        const valido = mi >= 0 && e.camada[mi] === b && (e.tipo[mi] === T_CIVIL || e.tipo[mi] === T_SOLDADO)
-        if (valido && ((i + m.passo) & 3) !== 0) melhor = mi
-        else for (let q = 0; q < nAlvos; q++) {
-          const j = alvos[q], tj = e.tipo[j]
-          if (tj !== T_CIVIL && tj !== T_SOLDADO) continue
-          const dn = nivelDe(m, j) - nz
-          const dx = e.x[j] - e.x[i], dy = e.y[j] - e.y[i]
-          const d = dx * dx + dy * dy + dn * dn * 400
-          if (d < dm) { dm = d; melhor = j }
-        }
-        e.mira[i] = melhor
-        if (melhor < 0) {
-          // ninguem: desce e sai (sem pressa: decide em passos alternados)
-          if (((i + m.passo) & 1) !== 0 && e.degrau[i] === 0) continue
-          if (rumoNivel(m, it, b, i, 0)) {
-            const c = it.cel(e.x[i], e.y[i])
-            const kp = it.portasInt.indexOf(c)
-            if (kp >= 0 || it.distPorta[c] === 0 || it.distPorta[c] === INF) sairPredio(m, i, b, Math.max(0, kp))
-            else seguirCampo(m, it, i, it.distPorta, velLaje(m, i))
-          }
-          continue
-        }
-        const alvoN = nivelDe(m, melhor)
-        const mesmo = e.andar[i] === e.andar[melhor] && e.degrau[i] === 0 && e.degrau[melhor] === 0
-        const escadaJunto = e.andar[i] === e.andar[melhor] && Math.abs(e.degrau[i] - e.degrau[melhor]) <= 1 && (e.degrau[i] > 0 || e.degrau[melhor] > 0)
-        if (mesmo || escadaJunto) {
-          const dx = e.x[melhor] - e.x[i], dy = e.y[melhor] - e.y[i], dz = e.z[melhor] - e.z[i]
-          if (dx * dx + dy * dy + dz * dz < 0.9) {
-            if (e.tipo[melhor] === T_CIVIL) m.infectar(melhor, e.dono[i])
-            else { const hp = e.hp[melhor] - MUTACOES[e.sub[i]].ataque; if (hp <= 0) m.infectar(melhor, e.dono[i]); else e.hp[melhor] = hp; e.timer[i] = 2 }
-            continue
-          }
-          if (mesmo) { moverLaje(m, it, i, dx, dy, velLaje(m, i)); continue }
-        }
-        rumoNivel(m, it, b, i, alvoN)
-      }
+      if (t === T_CIVIL) civilDentro(m, it, b, i, temZumbi, zMin, resgateVindo)
+      else if (t === T_SOLDADO) soldadoDentro(m, it, b, i, temZumbi, zMin, zMax, retoma)
+      else if (t === T_ZUMBI) zumbiDentro(m, it, b, i, nAlvos)
     }
   }
   void G_PREDIO
+}
+
+/** civil no predio: com zumbi (ou resgate vindo) sobe; senao fica abrigado e espalha na laje */
+function civilDentro(m: Mundo, it: Interior, b: number, i: number, temZumbi: boolean, zMin: number, resgateVindo: boolean): void {
+  const e = m.e
+  if (temZumbi || resgateVindo) {
+    if (zMin <= e.andar[i] + 1 || resgateVindo) e.alvo[i] = it.F
+    e.estado[i] = C_PANICO
+  }
+  if (rumoNivel(m, it, b, i, e.alvo[i])) {
+    if (!temZumbi) e.estado[i] = C_ABRIGADO
+    // espalha um pouco na laje
+    if (((i + m.passo) & 15) === 0) {
+      const j = it.janelas[mistura(i) % it.janelas.length]
+      e.vx[i] = it.cx(j); e.vy[i] = it.cy(j)
+    }
+    if (e.vx[i] !== 0) moverLaje(m, it, i, e.vx[i] - e.x[i], e.vy[i] - e.y[i], 0.6)
+  }
+}
+
+/** soldado no predio: andar da guarnicao, recua acima da invasao, retoma com o dobro, sai com o esquadrao */
+function soldadoDentro(m: Mundo, it: Interior, b: number, i: number, temZumbi: boolean, zMin: number, zMax: number, retoma: boolean): void {
+  const e = m.e
+  const gu = m.guarnicoes.find((gg) => gg.id === e.alvo[i])
+  // o andar dele: esquadrao posto no predio espalhado (folego guarda o andar); o resto no andar da guarnicao
+  const base = gu ? (gu.movel && gu.origem === 1 ? Math.min(it.F, e.folego[i]) : gu.andar) : 0
+  // limpando: vai ao andar do zumbi mais baixo (e desce quando acabou)
+  const limpa = !!gu && gu.movel && gu.limpar === 1
+  const nivel = limpa ? (temZumbi ? zMin : 0) : retoma || base > zMax ? base : Math.min(it.F, zMax + 1)
+  // alvo mudou depois de postado: volta a andar
+  if (e.estado[i] === S_POSTO && e.degrau[i] === 0 && e.andar[i] !== nivel) e.estado[i] = S_SUBINDO
+  if (gu && gu.movel && gu.modo === 6) {
+    // esquadrao descendo para voltar a rua
+    if (rumoNivel(m, it, b, i, 0)) {
+      const c = it.cel(e.x[i], e.y[i])
+      const kp = it.portasInt.indexOf(c)
+      if (kp >= 0 || it.distPorta[c] === 0 || it.distPorta[c] === INF) { sairPredio(m, i, b, Math.max(0, kp)); e.estado[i] = S_POSTO; e.timer[i] = 0 }
+      else seguirCampo(m, it, i, it.distPorta, VEL.soldado)
+    }
+    return
+  }
+  if (e.estado[i] === S_SUBINDO) {
+    if (rumoNivel(m, it, b, i, nivel)) {
+      const slot = gu ? gu.soldados.indexOf(i) : 0
+      const jn = it.janelas[(mistura(b * 977 + slot * 131) + slot) % it.janelas.length]
+      const dx = it.cx(jn) - e.x[i], dy = it.cy(jn) - e.y[i]
+      if (dx * dx + dy * dy < 0.25) e.estado[i] = S_POSTO
+      else moverLaje(m, it, i, dx, dy, VEL.soldado)
+    }
+  }
+}
+
+/** zumbi no predio: emboscada na porta, caca o alvo mais perto pelos andares, sai quando nao ha ninguem */
+function zumbiDentro(m: Mundo, it: Interior, b: number, i: number, nAlvos: number): void {
+  const e = m.e
+  if (e.timer[i] > 0) { e.timer[i]--; return }
+  if (e.estado[i] === Z_EMBOSCADA) {
+    // espera no terreo, perto da porta. Bote: alvo dentro do predio ou passando a 12 m da porta
+    if (nAlvos > 0) { e.estado[i] = Z_CACANDO; e.folego[i] = 1 }
+    else {
+      if (rumoNivel(m, it, b, i, 0) && ((i + m.passo) & 1) === 0 && alvoNaPorta(m, b)) {
+        e.estado[i] = Z_CACANDO; e.folego[i] = 1
+        sairPredio(m, i, b, 0)
+        if (m.eventos.length < 6000) m.eventos.push(6, e.x[i], e.y[i], 0)
+      }
+      return
+    }
+  }
+  // alvo mais proximo no predio (so entre civis e soldados). Guarda o alvo e so
+  // revarre a cada 4 passos: predio cheio vira O(zumbis x alvos / 4)
+  let melhor = -1, dm = 1e9
+  const nz = nivelDe(m, i)
+  const mi = e.mira[i]
+  const valido = mi >= 0 && e.camada[mi] === b && (e.tipo[mi] === T_CIVIL || e.tipo[mi] === T_SOLDADO)
+  if (valido && ((i + m.passo) & 3) !== 0) melhor = mi
+  else for (let q = 0; q < nAlvos; q++) {
+    const j = alvos[q], tj = e.tipo[j]
+    if (tj !== T_CIVIL && tj !== T_SOLDADO) continue
+    const dn = nivelDe(m, j) - nz
+    const dx = e.x[j] - e.x[i], dy = e.y[j] - e.y[i]
+    const d = dx * dx + dy * dy + dn * dn * 400
+    if (d < dm) { dm = d; melhor = j }
+  }
+  e.mira[i] = melhor
+  if (melhor < 0) {
+    // ninguem: desce e sai (sem pressa: decide em passos alternados)
+    if (((i + m.passo) & 1) !== 0 && e.degrau[i] === 0) return
+    if (rumoNivel(m, it, b, i, 0)) {
+      const c = it.cel(e.x[i], e.y[i])
+      const kp = it.portasInt.indexOf(c)
+      if (kp >= 0 || it.distPorta[c] === 0 || it.distPorta[c] === INF) sairPredio(m, i, b, Math.max(0, kp))
+      else seguirCampo(m, it, i, it.distPorta, velLaje(m, i))
+    }
+    return
+  }
+  const alvoN = nivelDe(m, melhor)
+  const mesmo = e.andar[i] === e.andar[melhor] && e.degrau[i] === 0 && e.degrau[melhor] === 0
+  const escadaJunto = e.andar[i] === e.andar[melhor] && Math.abs(e.degrau[i] - e.degrau[melhor]) <= 1 && (e.degrau[i] > 0 || e.degrau[melhor] > 0)
+  if (mesmo || escadaJunto) {
+    const dx = e.x[melhor] - e.x[i], dy = e.y[melhor] - e.y[i], dz = e.z[melhor] - e.z[i]
+    if (dx * dx + dy * dy + dz * dz < 0.9) {
+      m.infPor[e.sub[i]]++
+      if (e.tipo[melhor] === T_CIVIL) m.infectar(melhor, e.dono[i])
+      else { const hp = e.hp[melhor] - MUTACOES[e.sub[i]].ataque; if (hp <= 0) m.infectar(melhor, e.dono[i]); else e.hp[melhor] = hp; e.timer[i] = 2 }
+      return
+    }
+    if (mesmo) { moverLaje(m, it, i, dx, dy, velLaje(m, i)); return }
+  }
+  rumoNivel(m, it, b, i, alvoN)
 }
 
 /** zumbi convertido dentro do predio fica no lugar; soldado novo: entra e sobe */

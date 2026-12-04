@@ -1,4 +1,4 @@
-import { CAMPO, G_LIVRE, G_MURO, G_PORTAO, INF, T_CIVIL, T_SOLDADO, T_ZUMBI } from './constantes.ts'
+import { CAMPO, G_LIVRE, G_MURO, G_PORTAO, INF, M_ESTALADOR, T_CIVIL, T_SOLDADO, T_ZUMBI } from './constantes.ts'
 import { PASSA_CIVIL, PASSA_ZUMBI, type Mundo } from './mundo.ts'
 
 /**
@@ -17,6 +17,48 @@ export function atualizarCampos(m: Mundo, forcar = false): void {
   const desde = m.passo - m.passoAtrator
   if (forcar || (f === (P === 5 ? 4 : 5) && (desde >= 40 || (desde >= P && m.versaoAtrator !== m.versaoEstruturas)))) { campoAtrator(m); m.passoAtrator = m.passo }
   if (forcar || (f === 3 && m.versaoSeguranca !== m.grade.versao)) campoSeguranca(m)
+  // barulho de tiro: so quando houve tiro (passo 1 da agenda); some 6 s depois do ultimo
+  if (f === 1 && m.ruidoFontes.length) campoRuido(m)
+  else if (m.temRuido && m.passo > m.ruidoAte) m.temRuido = false
+  // colonias mudam devagar: a cada 16 s, num passo sem outro campo grande
+  if (forcar || (f === 3 && m.passo - m.passoColonias >= 40)) campoColonias(m)
+}
+
+/** alcance do barulho de tiro (custo: 2 por celula de 3 m) */
+export const RUIDO_LIMITE = 2 * 40
+
+/** barulho: campo curto (~120 m) a partir de onde a tropa atirou nos ultimos 2 s */
+export function campoRuido(m: Mundo): void {
+  const F = m.fontes
+  let n = 0
+  for (const c of m.ruidoFontes) F[n++] = c
+  m.ruidoFontes.length = 0
+  m.calc.calcular(m.ruido, m.grade.tipo, PASSA_ZUMBI, F, null, n, RUIDO_LIMITE)
+  m.temRuido = n > 0
+  m.ruidoAte = m.passo + m.emPassos(6)
+}
+
+/** portas das colonias (predios alvo de estalador), ate ~360 m de caminho */
+export function campoColonias(m: Mundo): void {
+  const e = m.e, g = m.grade, F = m.fontes, vistos = new Uint8Array(g.predios.length)
+  m.passoColonias = m.passo
+  // so os estaladores na rua indo para a colonia precisam do caminho; e so recalcula se as colonias mudaram
+  let assinatura = 0, algum = false
+  for (let i = 0; i < e.hi; i++) {
+    if (e.tipo[i] !== T_ZUMBI || e.sub[i] !== M_ESTALADOR) continue
+    const p = e.alvo[i]
+    if (p < 0 || p >= vistos.length || vistos[p]) continue
+    vistos[p] = 1
+    assinatura = (assinatura + Math.imul(p + 1, 0x9e3779b1)) | 0
+    if (e.camada[i] < 0) algum = true
+  }
+  if (!algum) { m.temColonias = false; return }
+  if (m.temColonias && assinatura === m.assinaturaColonias) return
+  let n = 0
+  for (let p = 0; p < vistos.length; p++) if (vistos[p]) for (const c of g.predios[p].portas) F[n++] = c
+  m.assinaturaColonias = assinatura
+  m.temColonias = n > 0
+  if (n) m.calc.calcular(m.colonias, g.tipo, PASSA_ZUMBI, F, null, n, 2 * 120)
 }
 
 /** perigo: distancia ate o zumbi de rua mais proximo */

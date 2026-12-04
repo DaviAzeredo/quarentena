@@ -48,13 +48,23 @@ export interface Guarnicao {
   cheio: number
   /** 0 posta na rua (patrulha), 1 posta num predio (defende e retoma); passo da proxima patrulha */
   origem: number; proxPatrulha: number
+  /** esquadrao entrou num predio para limpar (caca andar por andar e sai) */
+  limpar: number
+  /** o movimento atual e da patrulha (chega a 12 m), nao ordem do jogador (6 m) */
+  patrulha: number
+  /** progresso do movimento: menor distancia ao destino e o passo em que ela melhorou */
+  dMelhor: number; tMelhor: number
+  /** estatistica (fora da assinatura): tiros dados e zumbis abatidos pela guarnicao */
+  tiros: number; abates: number
+  /** sinalizadores do kit do esquadrao (repoe na zona); indo a zona repor municao; escoltando civis ate a zona */
+  sinais: number; reabastecer: number; escolta: number
 }
 export interface Hold { id: number; dono: number; x: number; y: number; rExt: number; rInt: number }
 export interface Corredor { id: number; dono: number; pts: number[] }
 export interface Foco { x: number; y: number; dono: number; oculto: boolean }
 export interface Marca { x: number; y: number; dono: number; ate: number }
 export interface Grito { x: number; y: number; dono: number; ate: number; raio: number; campo: Uint16Array }
-export interface Granada { x: number; y: number; t: number; dano: number; raio: number; dono: number; estrutura: number }
+export interface Granada { x: number; y: number; t: number; dano: number; raio: number; dono: number; estrutura: number; de?: Guarnicao }
 /** armadilha na rua; `cargas`: espinhos = vida restante, minas = minas vivas, C4 = 1 ate detonar */
 export interface Armadilha { id: number; tipo: number; dono: number; x: number; y: number; celulas: number[]; cargas: number; minas: number[]; ativa: boolean }
 /** luz a noite: holofote (ate = -1) ou sinalizador */
@@ -93,6 +103,22 @@ export class Mundo {
   readonly alvoZ: Uint16Array
   readonly atrator: Uint16Array
   readonly seguranca: Uint16Array
+  /** barulho de tiro: a horda sem alvo a vista converge (ate ~120 m da tropa que atirou) */
+  readonly ruido: Uint16Array
+  temRuido = false
+  ruidoAte = 0
+  /** celulas de onde se atirou desde o ultimo calculo do ruido */
+  ruidoFontes: number[] = []
+  /** caminho ate as portas das colonias de estaladores (o estalador empacava na quina andando em reta) */
+  readonly colonias: Uint16Array
+  temColonias = false
+  passoColonias = -1000
+  assinaturaColonias = 0
+  /** passo da ultima patrulha (BFS do mapa): uma por passo, para nao somar picos */
+  ultimaPatrulha = -1
+  /** baiacus na rua no passo anterior (a horda sem alvo segue o mais perto) */
+  readonly baiacus = new Int32Array(64)
+  nBaiacus = 0
   /** mascara do perigo: so expande perto de civil ou soldado (blocos de 8x8 celulas); INF = fora */
   readonly mascaraPerigo: Uint16Array
   readonly blocosPerigo: Uint8Array
@@ -100,6 +126,8 @@ export class Mundo {
   temAtrator = false
   versaoSeguranca = -1
   versaoAtrator = -1
+  /** passo em que o surto comecou (evolucao natural conta dai) */
+  passoSurto = 0
   passoAtrator = -1000
   // fontes reutilizaveis
   readonly fontes: Int32Array
@@ -145,6 +173,8 @@ export class Mundo {
   readonly fugindo: Int32Array
   readonly alarmado: Uint8Array
   readonly evacuando: Uint8Array
+  /** porta trancada por quem ficou em casa (a horda arromba na rua) */
+  readonly trancaHp: Int16Array
   // estatisticas
   civisIniciais = 0
   infectados = 0
@@ -152,6 +182,8 @@ export class Mundo {
   resgatados = 0
   zumbisMortos = 0
   soldadosPerdidos = 0
+  /** infeccoes por mutacao de quem mordeu (estatistica, fora da assinatura) */
+  infPor = [0, 0, 0, 0]
   nCivis = 0
   nZumbis = 0
   nSoldados = 0
@@ -179,6 +211,8 @@ export class Mundo {
     this.alvoZ = new Uint16Array(nCel).fill(INF)
     this.atrator = new Uint16Array(nCel).fill(INF)
     this.seguranca = new Uint16Array(nCel).fill(INF)
+    this.ruido = new Uint16Array(nCel).fill(INF)
+    this.colonias = new Uint16Array(nCel).fill(INF)
     this.mascaraPerigo = new Uint16Array(nCel).fill(INF)
     this.blocosPerigo = new Uint8Array(Math.ceil(this.grade.W / 8) * Math.ceil(this.grade.H / 8))
     this.fontes = new Int32Array(Math.max(cap, nCel))
@@ -191,7 +225,7 @@ export class Mundo {
     this.ocItens = new Int32Array(1024)
     this.guarnicaoDe = new Int32Array(nP)
     this.moradores = new Int32Array(nP); this.fugindo = new Int32Array(nP)
-    this.alarmado = new Uint8Array(nP); this.evacuando = new Uint8Array(nP)
+    this.alarmado = new Uint8Array(nP); this.evacuando = new Uint8Array(nP); this.trancaHp = new Int16Array(nP)
     this.armDe = new Int32Array(nCel).fill(-1)
     this.ponteHp = new Float32Array(this.grade.nPontes).fill(HP_PONTE)
 

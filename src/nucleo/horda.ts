@@ -1,5 +1,5 @@
-import { BIOMASSA, DT, C_SALVO, DRONE, G_LIVRE, INF, LIMITE, M_ESTALADOR, MUTACOES, RAIO_DESCOBRE_SOLDADO, RECARGA, T_CIVIL, T_SOLDADO, T_ZUMBI, Z_CONVOCADO, Z_EMBOSCADA } from './constantes.ts'
-import { entrarPredio } from './predios.ts'
+import { BIOMASSA, DT, C_SALVO, DRONE, G_LIVRE, INF, LIMITE, M_BAIACU, M_CORREDOR, M_ESTALADOR, MUTACOES, PASSOS_POR_S, RAIO_DESCOBRE_SOLDADO, RECARGA, T_CIVIL, T_SOLDADO, T_ZUMBI, Z_CACANDO, Z_CONVOCADO, Z_EMBOSCADA } from './constantes.ts'
+import { entrarPredio, sairPredio } from './predios.ts'
 import { FASE_PREP, PASSA_ZUMBI, TIME_ZUMBI, type Mundo } from './mundo.ts'
 
 function zumbi(m: Mundo, j: number): boolean {
@@ -76,6 +76,7 @@ export function grito(m: Mundo, j: number, x: number, y: number): boolean {
   const e = m.e
   for (let i = 0; i < e.hi; i++) {
     if (e.tipo[i] !== T_ZUMBI || e.camada[i] >= 0 || e.dono[i] !== j) continue
+    if (e.sub[i] === M_ESTALADOR) continue // estalador e da colonia: o grito nao o tira de la
     if (campo[g.cel(e.x[i], e.y[i])] !== INF) { e.estado[i] = Z_CONVOCADO; e.alvo[i] = j }
   }
   if (m.eventos.length < 6000) m.eventos.push(5, x, y, 60)
@@ -127,7 +128,82 @@ export function novoFoco(m: Mundo, j: number, x: number, y: number): boolean {
   return true
 }
 
+/**
+ * Evolucao natural (sem jogador zumbi humano a horda evolui sozinha, na linha que combinamos):
+ * com o tempo de surto, parte dos zumbis comuns da rua vira corredor (rapido), estalador (vai se
+ * esconder num predio e embosca) e baiacu (lento, muita vida e ataque, arromba muro). Cotas pela
+ * fracao da horda; poucos por vez, sorteados pelo rng do mundo (deterministico).
+ */
+const EVOLUCAO: { sub: number; aPartirS: number; fracao: number }[] = [
+  { sub: M_CORREDOR, aPartirS: 60, fracao: 0.12 },
+  { sub: M_ESTALADOR, aPartirS: 150, fracao: 0.03 },
+  // 0,5%: com o estalador chegando na colonia (antes empacava na quina) a cota de 2,5% dava ~200 tanques em Copacabana
+  { sub: M_BAIACU, aPartirS: 240, fracao: 0.005 },
+]
+function evolucaoNatural(m: Mundo): void {
+  if (m.jogadores.some((j) => j.time === TIME_ZUMBI && j.humano)) return
+  const t = (m.passo - m.passoSurto) / PASSOS_POR_S
+  if (t < EVOLUCAO[0].aPartirS) return
+  const e = m.e, cont = [0, 0, 0, 0]
+  // colonias: predio -> estaladores dela (e quantos estao dentro agora)
+  const colonia = new Map<number, number>(), dentro = new Map<number, number>()
+  let comuns = 0
+  for (let i = 0; i < e.hi; i++) {
+    if (e.tipo[i] !== T_ZUMBI) continue
+    cont[e.sub[i]]++
+    if (e.sub[i] === 0 && e.camada[i] < 0) comuns++
+    if (e.sub[i] === M_ESTALADOR && e.alvo[i] >= 0) {
+      colonia.set(e.alvo[i], (colonia.get(e.alvo[i]) ?? 0) + 1)
+      if (e.camada[i] === e.alvo[i]) dentro.set(e.alvo[i], (dentro.get(e.alvo[i]) ?? 0) + 1)
+    }
+  }
+  const total = cont[0] + cont[1] + cont[2] + cont[3]
+  for (const ev of EVOLUCAO) {
+    if (t < ev.aPartirS) continue
+    let falta = Math.min(4, Math.floor(total * ev.fracao) - cont[ev.sub])
+    if (falta <= 0) continue
+    if (ev.sub === M_BAIACU) {
+      // o baiacu sai das colonias: um estalador antigo de colonia cheia incha e sai pela porta
+      const cheias = [...dentro.entries()].filter(([, n]) => n >= 3).map(([p]) => p).sort((a, b) => a - b)
+      for (const p of cheias) {
+        if (falta <= 0) break
+        for (let i = 0; i < e.hi; i++) {
+          if (e.tipo[i] !== T_ZUMBI || e.sub[i] !== M_ESTALADOR || e.camada[i] !== p || e.degrau[i] !== 0) continue
+          e.sub[i] = M_BAIACU; e.hp[i] = MUTACOES[M_BAIACU].hp; e.estado[i] = Z_CACANDO; e.alvo[i] = -1; e.folego[i] = 1
+          sairPredio(m, i, p, 0)
+          falta--
+          break
+        }
+      }
+      continue
+    }
+    // comum da rua sorteado: comeca num indice aleatorio e anda
+    let i = m.rng.i(e.hi), voltas = 0
+    while (falta > 0 && voltas < e.hi) {
+      if (e.tipo[i] === T_ZUMBI && e.sub[i] === 0 && e.camada[i] < 0) {
+        if (ev.sub === M_ESTALADOR) {
+          // vai para uma colonia perto (ate 10 por predio) ou funda uma no predio com porta mais perto
+          let p = -1, dm = 400 * 400
+          for (const [q, n] of colonia) {
+            if (n >= 10) continue
+            const pr = m.grade.predios[q], dx = pr.cx - e.x[i], dy = pr.cy - e.y[i], d = dx * dx + dy * dy
+            if (d < dm) { dm = d; p = q }
+          }
+          if (p < 0) p = predioParaEmboscada(m, e.x[i], e.y[i], 250)
+          if (p < 0) { i = (i + 1) % e.hi; voltas++; continue }
+          e.estado[i] = Z_EMBOSCADA; e.alvo[i] = p; e.folego[i] = 0
+          colonia.set(p, (colonia.get(p) ?? 0) + 1)
+        }
+        e.sub[i] = ev.sub; e.hp[i] = MUTACOES[ev.sub].hp
+        falta--
+      }
+      i = (i + 1) % e.hi; voltas++
+    }
+  }
+}
+
 export function passoHorda(m: Mundo): void {
+  if (m.passo % 10 === 7) evolucaoNatural(m)
   if (m.passo % 5 === 0) for (const jog of m.jogadores) if (jog.time === TIME_ZUMBI) jog.biomassa += BIOMASSA.porSegundo * 5 * DT
   if (m.marcas.length && m.marcas.some((mk) => mk.ate <= m.passo)) { m.marcas = m.marcas.filter((mk) => mk.ate > m.passo); m.versaoEstruturas++ }
   if (m.gritos.length) m.gritos = m.gritos.filter((gg) => gg.ate > m.passo)
@@ -174,7 +250,7 @@ export function revelarEmboscadas(m: Mundo): void {
       const dx = e.x[i] - olhos[k], dy = e.y[i] - olhos[k + 1]
       if (dx * dx + dy * dy <= olhos[k + 2]) {
         e.folego[i] = 1
-        for (const jog of m.jogadores) if (jog.time === 0) m.msg(jog.id, 'Emboscada descoberta! Estalador no predio ' + e.camada[i])
+        for (const jog of m.jogadores) if (jog.time === 0) m.msg(jog.id, e.camada[i] >= 0 ? 'Emboscada descoberta! Estalador no predio ' + e.camada[i] : 'Estalador descoberto na rua, a caminho da colonia')
         if (m.eventos.length < 6000) m.eventos.push(6, e.x[i], e.y[i], e.z[i])
         break
       }

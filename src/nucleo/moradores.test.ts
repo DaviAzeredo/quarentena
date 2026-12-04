@@ -45,14 +45,18 @@ describe('moradores: a cidade comeca em casa', () => {
     expect(naRua(s)).toBeGreaterThan(rua0)
   })
 
-  it('zumbi que entra encontra quem ficou: eles viram gente no predio', () => {
+  it('zumbi arromba a porta trancada na rua e entra: quem ficou vira gente no predio', () => {
     const s = sim(1000), m = s.m
     m.fase = FASE_COMBATE; m.zumbisIniciados = true
     const p = m.grade.predios[2]
     const n0 = m.moradores[2]
     const z = m.criarZumbi(m.grade.centroX(p.portas[0]), m.grade.centroY(p.portas[0]), 1)
     m.contarPopulacao()
-    for (let t = 0; t < 60 && m.moradores[2] > 0; t++) s.passoMundo()
+    // primeiro arromba a porta que os moradores trancaram (na rua), depois entra
+    let arrombando = false
+    for (let t = 0; t < 400 && m.moradores[2] > 0; t++) { s.passoMundo(); if (m.trancaHp[2] > 0 && m.e.camada[z] < 0) arrombando = true }
+    expect(arrombando).toBe(true)
+    expect(m.trancaHp[2]).toBe(0)
     expect(m.moradores[2]).toBe(0)
     let dentro = 0
     for (let i = 0; i < m.e.hi; i++) if (m.e.camada[i] === 2 && m.e.tipo[i] !== 0 && i !== z) dentro++

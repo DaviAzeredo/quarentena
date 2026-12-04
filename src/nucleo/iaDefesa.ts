@@ -1,7 +1,8 @@
-import { A_HOLOFOTE, CEL, G_INFANTARIA, G_ATIRADOR, G_METRALHADORA, G_MORTEIRO, G_MURO, G_PORTAO, GUARNICOES, T_CIVIL, T_ZUMBI } from './constantes.ts'
+import { A_HOLOFOTE, CEL, NIVEL, G_INFANTARIA, G_ATIRADOR, G_METRALHADORA, G_MORTEIRO, G_MURO, G_PORTAO, GUARNICOES, T_CIVIL, T_ZUMBI } from './constantes.ts'
 import { pontoNoPoligono } from './geom.ts'
-import { TIME_EXERCITO, type Mundo } from './mundo.ts'
-import { criarBarricada, criarGuarnicao, criarZona } from './estruturas.ts'
+import { TIME_EXERCITO, type Guarnicao, type Mundo } from './mundo.ts'
+import { criarBarricada, criarGuarnicao, criarZona, subirNivel } from './estruturas.ts'
+import { criarEsquadrao } from './esquadroes.ts'
 import { pedirBombardeio, pedirHelicoptero, pedirResgate } from './apoio.ts'
 import { criarArmadilha, iluminado, luzDoDia, sinalizador } from './armadilhas.ts'
 
@@ -117,15 +118,44 @@ export function iaDefesaPasso(m: Mundo): void {
       }
       if (seguro) pedirBombardeio(m, j, x - 40, y, x + 40, y)
     }
-    // 3) reforco com o dinheiro dos abates
-    if (jog.dinheiro >= GUARNICOES[G_INFANTARIA].custo + 200) {
-      const z = m.zonas.find((zz) => zz.dono === j && !zz.rompida)
-      if (z) {
-        const usados = new Set(m.guarnicoes.filter((gg) => gg.ativa && m.guarnicaoDe[gg.predio] >= 8).map((gg) => gg.predio))
-        const p = predioMaisAlto(m, (pp) => { const pr = g.predios[pp]; return pontoNoPoligono(pr.cx, pr.cy, z.pts) }, usados)
-        if (p >= 0) criarGuarnicao(m, j, p, G_INFANTARIA, Math.min(3, g.predios[p].andares))
-      }
-    }
+    // 3) reforco com o dinheiro dos abates. Antes empilhava esquadrao no mesmo predio (o esquadrao
+    //    e movel, nao contava em guarnicaoDe): 31 esquadroes parados num predio em 6 min, 0 tiros.
+    //    Agora: ate 4 esquadroes de rua (patrulham, cacam, escoltam), 2 postos em predio da zona e
+    //    o resto sobe nivel.
+    const z = m.zonas.find((zz) => zz.dono === j && !zz.caida)
+    if (z) reforcar(m, j, z.pts)
   }
+  void T_ZUMBI
+}
+
+/** esquadroes de rua e predios da zona que a IA mantem */
+export const IA_RUA = 4
+export const IA_PREDIO = 2
+function reforcar(m: Mundo, j: number, pts: number[]): void {
+  const jog = m.jogadores[j], g = m.grade, custo = GUARNICOES[G_INFANTARIA].custo
+  if (jog.dinheiro < custo + 200) return
+  const minhas = m.guarnicoes.filter((gg) => gg.ativa && gg.dono === j)
+  const rua = minhas.filter((gg) => gg.movel && gg.origem === 0).length
+  let zx = 0, zy = 0
+  for (let k = 0; k < pts.length; k += 2) { zx += pts[k]; zy += pts[k + 1] }
+  zx /= pts.length / 2; zy /= pts.length / 2
+  if (rua < IA_RUA) {
+    // desembarca na borda da zona, de um lado diferente a cada vez
+    const r = 52 + 14, lado = (m.passo >> 3) & 3
+    const x = zx + (lado === 0 ? r : lado === 1 ? -r : 0), y = zy + (lado === 2 ? r : lado === 3 ? -r : 0)
+    if (criarEsquadrao(m, j, x, y) || criarEsquadrao(m, j, zx, zy)) return
+  }
+  const ocupados = new Set(minhas.filter((gg) => gg.predio >= 0).map((gg) => gg.predio))
+  const nPredio = minhas.filter((gg) => gg.movel && gg.origem === 1).length
+  if (nPredio < IA_PREDIO) {
+    const p = predioMaisAlto(m, (pp) => { const pr = g.predios[pp]; return pontoNoPoligono(pr.cx, pr.cy, pts) }, ocupados)
+    if (p >= 0 && criarGuarnicao(m, j, p, G_INFANTARIA, Math.min(3, g.predios[p].andares))) return
+  }
+  // o resto vira nivel: a unidade de nivel mais baixo (postos primeiro)
+  let alvo: Guarnicao | null = null
+  for (const gg of minhas) if (gg.nivel < NIVEL.max && (!alvo || gg.nivel < alvo.nivel || (gg.nivel === alvo.nivel && alvo.movel && !gg.movel))) alvo = gg
+  if (alvo) { subirNivel(m, j, alvo.id); return }
+  // tudo no nivel maximo: mais tropa de rua (ate o dobro)
+  if (rua < 2 * IA_RUA) criarEsquadrao(m, j, zx, zy)
   void T_ZUMBI
 }

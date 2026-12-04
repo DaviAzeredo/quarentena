@@ -78,6 +78,36 @@ export class Grade {
     }
   }
 
+  /**
+   * Bolsao de rua sem saida (patio entre predios juntados, vao entre contornos) prende quem cai
+   * nele: esquadrao, civil e zumbi ficavam empurrando a parede. Regioes livres (4-conexas) com
+   * menos de BOLSAO celulas viram parte do predio vizinho. Ilha grande e area ligada por ponte ficam.
+   */
+  private fecharBolsoes(): void {
+    const BOLSAO = 600, W = this.W, H = this.H, n = W * H
+    const reg = new Int32Array(n).fill(-1), fila = new Int32Array(n)
+    let nr = 0
+    for (let c0 = 0; c0 < n; c0++) {
+      if (this.tipo[c0] !== G_LIVRE || reg[c0] >= 0) continue
+      let a = 0, b = 0, vizPredio = -1
+      fila[b++] = c0; reg[c0] = nr
+      while (a < b) {
+        const c = fila[a++], x = c % W, y = (c - x) / W
+        const viz = [x > 0 ? c - 1 : -1, x < W - 1 ? c + 1 : -1, y > 0 ? c - W : -1, y < H - 1 ? c + W : -1]
+        for (const v of viz) {
+          if (v < 0) continue
+          if (this.tipo[v] === G_LIVRE && reg[v] < 0) { reg[v] = nr; fila[b++] = v }
+          else if (this.tipo[v] === G_PREDIO && vizPredio < 0) vizPredio = this.predio[v]
+        }
+      }
+      if (b < BOLSAO && vizPredio >= 0) {
+        const info = this.predios[vizPredio]
+        for (let k = 0; k < b; k++) { const c = fila[k]; this.tipo[c] = G_PREDIO; this.predio[c] = vizPredio; info.celulas++ }
+      }
+      nr++
+    }
+  }
+
   private rasterizar(): void {
     const m = this.mapa, W = this.W
     const agua = (c: number) => { this.tipo[c] = G_AGUA }
@@ -108,6 +138,8 @@ export class Grade {
       }
       this.predios.push(info)
     })
+
+    this.fecharBolsoes()
 
     // portas: celula de rua livre vizinha (4) do predio; a mais perto do centro e a mais longe dela
     const cand: number[][] = this.predios.map(() => [])

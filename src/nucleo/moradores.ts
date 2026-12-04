@@ -15,6 +15,8 @@ import { interiorDe, posicionarNoNivel } from './predios.ts'
  *   na zona     predio dentro de zona segura: quem esta em casa conta como seguro.
  */
 
+/** vida da porta trancada pelos moradores (zumbi comum arromba sozinho em ~50 s) */
+export const TRANCA_HP = 200
 /** fracao da populacao que comeca em casa */
 export const EM_CASA = 0.75
 /** quantos saem pela porta a cada verificacao (2 s) */
@@ -69,8 +71,11 @@ export function acordarDentro(m: Mundo, b: number): void {
 /** um morador sai pela porta para a rua */
 function sair(m: Mundo, b: number, panico: boolean): boolean {
   const g = m.grade, p = g.predios[b], e = m.e
-  const c = p.portas[m.rng.i(p.portas.length)]
-  if (c === undefined) return false
+  if (!p.portas.length) return false
+  // sai pela porta mais longe do zumbi; com zumbi encostado em todas, espera em casa (porta trancada)
+  let c = p.portas[0], pm = -1
+  for (const q of p.portas) if (m.perigo[q] > pm) { pm = m.perigo[q]; c = q }
+  if (pm <= CAMPO.base + 4) return false
   const i = e.criar(T_CIVIL, g.centroX(c) + m.jitter(m.passo + b) * 0.8, g.centroY(c) + m.jitter(m.passo * 3 + b) * 0.8)
   if (i < 0) return false
   m.moradores[b]--
@@ -99,6 +104,8 @@ export function passoMoradores(m: Mundo): void {
       let f = 0
       for (let k = 0; k < m.moradores[b]; k++) if (m.rng.f() < 0.5) f++
       m.fugindo[b] = f
+      // quem fica tranca a porta: a horda tem que arrombar na rua, onde a tropa ve
+      if (m.moradores[b] > f) m.trancaHp[b] = TRANCA_HP
     }
   }
   // 2) soldado na rua e zona para onde ir: os predios em volta evacuam
