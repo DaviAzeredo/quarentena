@@ -1,0 +1,4 @@
+node_modules/
+dist/
+fontes/osm-bruto/
+*.log

@@ -1,0 +1,114 @@
+import { INF } from './constantes.ts'
+
+/**
+ * Campo de distancia multi-fonte (Dial): custo 2 ortogonal, 3 diagonal, sem cortar quina.
+ * Fontes podem ter valor inicial proprio (o uivador comeca mais "perto" que o zumbi comum).
+ * Baldes circulares de 4: cada celula entra no mesmo balde no maximo uma vez.
+ */
+export class CalculadorCampo {
+  private baldes: Int32Array[]
+  private tam = new Int32Array(4)
+  private ordem: Int32Array
+  private chaves: Int32Array
+
+  readonly W: number
+  readonly H: number
+  constructor(W: number, H: number) {
+    this.W = W; this.H = H
+    const n = W * H
+    this.baldes = [new Int32Array(n), new Int32Array(n), new Int32Array(n), new Int32Array(n)]
+    this.ordem = new Int32Array(n)
+    this.chaves = new Int32Array(n)
+  }
+
+  /**
+   * dist: saida (INF onde nao alcanca). passa: tabela por tipo de celula (1 = passavel).
+   * fontes/iniciais: nF fontes. limite: nao expande alem deste custo.
+   */
+  calcular(dist: Uint16Array, tipo: Uint8Array, passa: Uint8Array, fontes: Int32Array, iniciais: Uint16Array | null, nF: number, limite: number): void {
+    const W = this.W, H = this.H
+    dist.fill(INF)
+    if (nF === 0) return
+    // ordena fontes pelo valor inicial (contagem): iniciais sao pequenos
+    let maxIni = 0
+    for (let k = 0; k < nF; k++) { const v = iniciais ? iniciais[k] : 0; this.chaves[k] = v; if (v > maxIni) maxIni = v }
+    const cont = new Int32Array(maxIni + 2)
+    for (let k = 0; k < nF; k++) cont[this.chaves[k] + 1]++
+    for (let v = 1; v < cont.length; v++) cont[v] += cont[v - 1]
+    for (let k = 0; k < nF; k++) this.ordem[cont[this.chaves[k]]++] = k
+    let prox = 0
+
+    const b = this.baldes, tam = this.tam
+    tam.fill(0)
+    let pendentes = 0
+    let d = this.chaves[this.ordem[0]]
+    const injeta = (ate: number) => {
+      while (prox < nF && this.chaves[this.ordem[prox]] <= ate) {
+        const k = this.ordem[prox++], c = fontes[k], v = this.chaves[k]
+        if (c >= 0 && passa[tipo[c]] && v < dist[c]) { dist[c] = v; b[v & 3][tam[v & 3]++] = c; pendentes++ }
+      }
+    }
+    injeta(d)
+    while (pendentes > 0 || prox < nF) {
+      if (pendentes === 0) { d = this.chaves[this.ordem[prox]]; injeta(d) }
+      const bi = d & 3
+      const balde = b[bi]
+      // o balde atual pode crescer enquanto o processamos? nao: custos >= 2
+      const n = tam[bi]
+      tam[bi] = 0
+      for (let k = 0; k < n; k++) {
+        const c = balde[k]
+        pendentes--
+        if (dist[c] !== d) continue
+        if (d >= limite) continue
+        const x = c % W, y = (c - x) / W
+        const e = x > 0 && passa[tipo[c - 1]] === 1, dd = x < W - 1 && passa[tipo[c + 1]] === 1
+        const s = y > 0 && passa[tipo[c - W]] === 1, nn = y < H - 1 && passa[tipo[c + W]] === 1
+        const d2 = d + 2, d3 = d + 3
+        if (e && d2 < dist[c - 1]) { dist[c - 1] = d2; b[d2 & 3][tam[d2 & 3]++] = c - 1; pendentes++ }
+        if (dd && d2 < dist[c + 1]) { dist[c + 1] = d2; b[d2 & 3][tam[d2 & 3]++] = c + 1; pendentes++ }
+        if (s && d2 < dist[c - W]) { dist[c - W] = d2; b[d2 & 3][tam[d2 & 3]++] = c - W; pendentes++ }
+        if (nn && d2 < dist[c + W]) { dist[c + W] = d2; b[d2 & 3][tam[d2 & 3]++] = c + W; pendentes++ }
+        if (e && s && passa[tipo[c - W - 1]] && d3 < dist[c - W - 1]) { dist[c - W - 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c - W - 1; pendentes++ }
+        if (dd && s && passa[tipo[c - W + 1]] && d3 < dist[c - W + 1]) { dist[c - W + 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c - W + 1; pendentes++ }
+        if (e && nn && passa[tipo[c + W - 1]] && d3 < dist[c + W - 1]) { dist[c + W - 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c + W - 1; pendentes++ }
+        if (dd && nn && passa[tipo[c + W + 1]] && d3 < dist[c + W + 1]) { dist[c + W + 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c + W + 1; pendentes++ }
+      }
+      d++
+      injeta(d)
+    }
+  }
+}
+
+const DX = [-1, 1, 0, 0, -1, 1, -1, 1]
+const DY = [0, 0, -1, 1, -1, -1, 1, 1]
+
+/** vizinho de menor valor (descer o campo). -1 se nenhum melhora. */
+export function descer(dist: Uint16Array, W: number, H: number, tipo: Uint8Array, passa: Uint8Array, c: number): number {
+  const x = c % W, y = (c - x) / W
+  let melhor = -1, vm = dist[c]
+  for (let k = 0; k < 8; k++) {
+    const nx = x + DX[k], ny = y + DY[k]
+    if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue
+    const n = ny * W + nx
+    if (!passa[tipo[n]]) continue
+    if (k >= 4 && (!passa[tipo[y * W + nx]] || !passa[tipo[ny * W + x]])) continue
+    if (dist[n] < vm) { vm = dist[n]; melhor = n }
+  }
+  return melhor
+}
+
+/** vizinho de maior valor (fugir do perigo). INF conta como o maior. */
+export function subir(dist: Uint16Array, W: number, H: number, tipo: Uint8Array, passa: Uint8Array, c: number): number {
+  const x = c % W, y = (c - x) / W
+  let melhor = -1, vm = dist[c]
+  for (let k = 0; k < 8; k++) {
+    const nx = x + DX[k], ny = y + DY[k]
+    if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue
+    const n = ny * W + nx
+    if (!passa[tipo[n]]) continue
+    if (k >= 4 && (!passa[tipo[y * W + nx]] || !passa[tipo[ny * W + x]])) continue
+    if (dist[n] > vm) { vm = dist[n]; melhor = n }
+  }
+  return melhor
+}

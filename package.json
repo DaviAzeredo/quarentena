@@ -1,0 +1,30 @@
+{
+  "name": "quarentena",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "RTS de contencao de surto em cidade real. Navegador, celular primeiro.",
+  "scripts": {
+    "dev": "vite",
+    "dev-rede": "vite --host",
+    "build": "tsc -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "pureza": "node ferramentas/pureza.mjs src/nucleo",
+    "prova": "node --experimental-strip-types ferramentas/prova.ts",
+    "perf": "node --experimental-strip-types ferramentas/perf.ts",
+    "osm:baixar": "node ferramentas/baixarOsm.mjs",
+    "osm:converter": "node --experimental-strip-types ferramentas/converterOsm.ts"
+  },
+  "dependencies": {
+    "peerjs": "^1.5.5",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

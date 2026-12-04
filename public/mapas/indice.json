@@ -1,0 +1,12 @@
+[
+ {
+  "id": "copacabana",
+  "nome": "Copacabana, Rio de Janeiro",
+  "populacao": 100000
+ },
+ {
+  "id": "fundao",
+  "nome": "Ilha do Fundão e pontes, Rio de Janeiro",
+  "populacao": 78831
+ }
+]

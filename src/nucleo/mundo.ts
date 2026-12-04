@@ -1,0 +1,377 @@
+import {
+  C_ABRIGADO, C_CALMO, C_HOLD, C_PANICO, C_SALVO, CEL, DT, G_LIVRE, G_PORTAO, HP, INF, M_COMUM, MUTACOES,
+  PASSOS_POR_S, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI, Z_CACANDO,
+} from './constantes.ts'
+import { Entidades } from './entidades.ts'
+import { Grade } from './grade.ts'
+import { HashEspacial } from './hash.ts'
+import type { MapaCompacto } from './mapa.ts'
+import { Rng, mistura } from './rng.ts'
+import { CalculadorCampo } from './campo.ts'
+import type { Interior } from './predios.ts'
+
+export const TIME_EXERCITO = 0
+export const TIME_ZUMBI = 1
+
+export interface JogadorCfg { time: number; humano: boolean }
+export interface ConfigPartida {
+  semente: number
+  populacao: number
+  jogadores: JogadorCfg[] // indice = id do jogador (dono)
+  zumbisPorFoco?: number
+  capacidade?: number
+}
+
+export interface Jogador {
+  id: number
+  time: number
+  humano: boolean
+  pronto: boolean
+  dinheiro: number
+  biomassa: number
+  recargas: Record<string, number> // passo do mundo em que libera
+}
+
+export interface Segmento { id: number; zona: number; celulas: number[]; hp: number; hpMax: number; portao: boolean; rompido: boolean }
+export interface Zona { id: number; dono: number; pts: number[]; segmentos: number[]; portoes: number; rompida: boolean; caida: boolean; zumbisDentro: number; area: number }
+export interface Guarnicao { id: number; predio: number; andar: number; tipo: number; dono: number; pentes: number; municao: number; recarga: number; soldados: number[]; ativa: boolean }
+export interface Hold { id: number; dono: number; x: number; y: number; rExt: number; rInt: number }
+export interface Corredor { id: number; dono: number; pts: number[] }
+export interface Foco { x: number; y: number; dono: number; oculto: boolean }
+export interface Marca { x: number; y: number; dono: number; ate: number }
+export interface Grito { x: number; y: number; dono: number; ate: number; raio: number; campo: Uint16Array }
+export interface Granada { x: number; y: number; t: number; dano: number; raio: number; dono: number }
+export interface Bombardeio { ax: number; ay: number; bx: number; by: number; t: number; dono: number; impactos: number }
+export interface Aeronave {
+  id: number; tipo: 'heli' | 'resgate'; dono: number
+  x: number; y: number; z: number; ang: number
+  alvoX: number; alvoY: number; predio: number
+  fase: number // heli: 0 indo, 1 orbitando, 2 saindo, 3 fora, 4 voltando; resgate: 0 indo, 1 pousado, 2 saindo
+  t: number; municao: number; cargas: number; embarcados: number
+}
+
+export const FASE_PREP = 0
+export const FASE_COMBATE = 1
+export const FASE_FIM = 2
+
+export interface Resultado { vencedor: number; motivo: string; estrelas: number; salvosPct: number; infectadosPct: number }
+
+/** Passabilidade por tipo de celula: [livre, predio, agua, muro, portao] */
+export const PASSA_ZUMBI = Uint8Array.from([1, 0, 0, 0, 0])
+export const PASSA_CIVIL = Uint8Array.from([1, 0, 0, 0, 1])
+
+export class Mundo {
+  readonly cfg: ConfigPartida
+  readonly rng: Rng
+  readonly grade: Grade
+  readonly e: Entidades
+  readonly hash: HashEspacial // zumbis da rua
+  readonly hashAlvo: HashEspacial // civis e soldados da rua
+  readonly celDe: Int32Array
+  readonly calc: CalculadorCampo
+  // campos
+  readonly perigo: Uint16Array
+  readonly alvoZ: Uint16Array
+  readonly atrator: Uint16Array
+  readonly seguranca: Uint16Array
+  temSeguranca = false
+  temAtrator = false
+  versaoSeguranca = -1
+  versaoAtrator = -1
+  // fontes reutilizaveis
+  readonly fontes: Int32Array
+  readonly iniciais: Uint16Array
+  // estado de jogo
+  tick = 0 // tick do lockstep
+  passo = 0 // passo do mundo
+  fase = FASE_PREP
+  velocidade = 2 // em meios: 0 pausa, 1 = 0.5x, 2 = 1x, 4 = 2x, 8 = 4x
+  acumulador = 0
+  jogadores: Jogador[] = []
+  zonas: Zona[] = []
+  segmentos: Segmento[] = []
+  guarnicoes: Guarnicao[] = []
+  holds: Hold[] = []
+  corredores: Corredor[] = []
+  focos: Foco[] = []
+  marcas: Marca[] = []
+  gritos: Grito[] = []
+  granadas: Granada[] = []
+  bombardeios: Bombardeio[] = []
+  aeronaves: Aeronave[] = []
+  proxId = 1
+  // predios
+  readonly interiores: (Interior | null)[]
+  readonly portaHp: Int16Array
+  readonly patamar: Map<number, Int16Array> = new Map()
+  readonly ocCiv: Int32Array
+  readonly ocSold: Int32Array
+  readonly ocZumb: Int32Array
+  readonly ocInicio: Int32Array
+  ocItens: Int32Array
+  private ocPos: Int32Array | null = null
+  readonly guarnicaoDe: Int32Array // predio -> nº de soldados guarnecendo
+  // estatisticas
+  civisIniciais = 0
+  infectados = 0
+  mortosColateral = 0
+  resgatados = 0
+  zumbisMortos = 0
+  soldadosPerdidos = 0
+  nCivis = 0
+  nZumbis = 0
+  nSoldados = 0
+  zumbisIniciados = false
+  resultado: Resultado | null = null
+  versaoEstruturas = 0
+  // nao entram na assinatura
+  eventos: number[] = [] // [tipo, ...] ver render
+  mensagens: { j: number; txt: string }[] = []
+  densidade: Int32Array | null = null
+  densidadePasso = -1
+
+  constructor(mapa: MapaCompacto, cfg: ConfigPartida) {
+    this.cfg = cfg
+    this.rng = new Rng(cfg.semente)
+    this.grade = new Grade(mapa)
+    const nCel = this.grade.W * this.grade.H
+    const cap = cfg.capacidade ?? Math.max(4000, Math.ceil(cfg.populacao * 1.06) + 2000)
+    this.e = new Entidades(cap)
+    this.hash = new HashEspacial(nCel, cap)
+    this.hashAlvo = new HashEspacial(nCel, cap)
+    this.celDe = new Int32Array(cap).fill(-1)
+    this.calc = new CalculadorCampo(this.grade.W, this.grade.H)
+    this.perigo = new Uint16Array(nCel).fill(INF)
+    this.alvoZ = new Uint16Array(nCel).fill(INF)
+    this.atrator = new Uint16Array(nCel).fill(INF)
+    this.seguranca = new Uint16Array(nCel).fill(INF)
+    this.fontes = new Int32Array(Math.max(cap, nCel))
+    this.iniciais = new Uint16Array(Math.max(cap, nCel))
+    const nP = this.grade.predios.length
+    this.interiores = new Array(nP).fill(null)
+    this.portaHp = new Int16Array(nP)
+    this.ocCiv = new Int32Array(nP); this.ocSold = new Int32Array(nP); this.ocZumb = new Int32Array(nP)
+    this.ocInicio = new Int32Array(nP + 1)
+    this.ocItens = new Int32Array(1024)
+    this.guarnicaoDe = new Int32Array(nP)
+
+    cfg.jogadores.forEach((j, id) => this.jogadores.push({
+      id, time: j.time, humano: j.humano, pronto: !j.humano,
+      dinheiro: j.time === TIME_EXERCITO ? 12000 : 0, biomassa: j.time === TIME_ZUMBI ? 40 : 0, recargas: {},
+    }))
+    this.povoar(cfg.populacao)
+    // focos do mapa: dos zumbis da IA (visiveis) ate um jogador zumbi escolher os seus
+    for (let k = 0; k + 1 < mapa.focos.length; k += 2) this.focos.push({ x: mapa.focos[k], y: mapa.focos[k + 1], dono: -1, oculto: false })
+  }
+
+  // ---------- utilidades ----------
+  get W(): number { return this.grade.W }
+  get H(): number { return this.grade.H }
+  segundos(): number { return this.passo / PASSOS_POR_S }
+  emPassos(s: number): number { return Math.round(s * PASSOS_POR_S) }
+  novoId(): number { return this.proxId++ }
+  msg(j: number, txt: string): void { this.mensagens.push({ j, txt }) }
+  timeDe(j: number): number { return this.jogadores[j]?.time ?? -1 }
+
+  /** deslocamento fixo por entidade: espalha a multidao dentro da celula */
+  jitter(i: number): number { return (((mistura(i * 2654435761) & 1023) / 1023) - 0.5) * 1.6 }
+
+  private povoar(n: number): void {
+    const g = this.grade, W = g.W
+    // calcadas: celulas livres vizinhas de predio, com peso pela area do predio
+    const calcadas: number[] = []
+    for (let c = 0; c < g.tipo.length; c++) {
+      if (g.tipo[c] !== G_LIVRE) continue
+      const x = c % W, y = (c - x) / W
+      let perto = false
+      for (let dy = -1; dy <= 1 && !perto; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy
+        if (nx >= 0 && ny >= 0 && nx < W && ny < g.H && g.tipo[ny * W + nx] === 1) { perto = true; break }
+      }
+      calcadas.push(c)
+      if (perto) { calcadas.push(c); calcadas.push(c) }
+    }
+    if (!calcadas.length) return
+    for (let k = 0; k < n; k++) {
+      const c = calcadas[this.rng.i(calcadas.length)]
+      const i = this.e.criar(T_CIVIL, g.centroX(c) + this.rng.entre(-1.4, 1.4), g.centroY(c) + this.rng.entre(-1.4, 1.4))
+      if (i < 0) break
+      this.e.estado[i] = C_CALMO
+      this.e.folego[i] = 255
+    }
+    this.civisIniciais = this.e.vivos
+  }
+
+  /** celula livre mais proxima (busca em espiral) que satisfaz o filtro */
+  celulaLivrePerto(x: number, y: number, ok: (c: number) => boolean, raioMax = 40): number {
+    const g = this.grade, c0 = g.cel(x, y), cx = c0 % g.W, cy = (c0 - cx) / g.W
+    for (let r = 0; r <= raioMax; r++) {
+      let melhor = -1, dm = Infinity
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(dx < 0 ? -dx : dx, dy < 0 ? -dy : dy) !== r) continue
+        const nx = cx + dx, ny = cy + dy
+        if (nx < 0 || ny < 0 || nx >= g.W || ny >= g.H) continue
+        const c = ny * g.W + nx
+        if (!ok(c)) continue
+        const d = dx * dx + dy * dy
+        if (d < dm) { dm = d; melhor = c }
+      }
+      if (melhor >= 0) return melhor
+    }
+    return -1
+  }
+
+  criarZumbi(x: number, y: number, dono: number, sub = M_COMUM): number {
+    const i = this.e.criar(T_ZUMBI, x, y)
+    if (i < 0) return -1
+    this.e.sub[i] = sub; this.e.dono[i] = dono; this.e.hp[i] = MUTACOES[sub].hp; this.e.estado[i] = Z_CACANDO
+    return i
+  }
+
+  /** civil vira zumbi no mesmo passo (1:1). Soldado tambem. */
+  infectar(i: number, dono: number): void {
+    const e = this.e
+    if (e.tipo[i] === T_CIVIL) { this.infectados++; this.nCivis--; }
+    else if (e.tipo[i] === T_SOLDADO) { this.soldadosPerdidos++; this.nSoldados--; this.tirarDaGuarnicao(i) }
+    else return
+    e.tipo[i] = T_ZUMBI; e.sub[i] = M_COMUM; e.hp[i] = MUTACOES[M_COMUM].hp; e.estado[i] = Z_CACANDO
+    e.dono[i] = dono; e.timer[i] = 6; e.alvo[i] = -1; e.mira[i] = -1; e.vx[i] = 0; e.vy[i] = 0
+    this.nZumbis++
+    const jd = this.jogadores[dono]
+    if (jd && jd.time === TIME_ZUMBI) jd.biomassa += 1
+    this.eventos.push(3, e.x[i], e.y[i], e.z[i])
+  }
+
+  tirarDaGuarnicao(i: number): void {
+    const gid = this.e.alvo[i]
+    const gu = this.guarnicoes.find((g) => g.id === gid)
+    if (!gu) return
+    const k = gu.soldados.indexOf(i)
+    if (k >= 0) gu.soldados.splice(k, 1)
+    this.guarnicaoDe[gu.predio] = Math.max(0, this.guarnicaoDe[gu.predio] - 1)
+    if (!gu.soldados.length) { gu.ativa = false; this.versaoEstruturas++ }
+  }
+
+  /** morte (tiro, bomba). Credita o abate ao dono do tiro. */
+  matar(i: number, dono: number): void {
+    const e = this.e, t = e.tipo[i]
+    if (t === T_VAZIO) return
+    if (t === T_ZUMBI) { this.zumbisMortos++; this.nZumbis--; const j = this.jogadores[dono]; if (j && j.time === TIME_EXERCITO) j.dinheiro += 2 }
+    else if (t === T_CIVIL) { this.mortosColateral++; this.nCivis-- }
+    else if (t === T_SOLDADO) { this.soldadosPerdidos++; this.nSoldados--; this.tirarDaGuarnicao(i) }
+    if (e.camada[i] >= 0 && e.degrau[i] > 0) {
+      const it = this.interiores[e.camada[i]]
+      if (it) it.liberarDegrau(e.andar[i], e.degrau[i])
+    }
+    e.remover(i)
+  }
+
+  ferir(i: number, dano: number, dono: number): void {
+    const e = this.e
+    if (e.tipo[i] === T_CIVIL) { this.matar(i, dono); return }
+    const hp = e.hp[i] - dano
+    if (hp <= 0) this.matar(i, dono)
+    else e.hp[i] = hp
+  }
+
+  /**
+   * Move na rua com deslizamento em parede. dx,dy = direcao desejada (qualquer norma).
+   * passa = tabela por tipo de celula.
+   */
+  mover(i: number, dx: number, dy: number, vel: number, passa: Uint8Array): void {
+    const e = this.e
+    const l = Math.sqrt(dx * dx + dy * dy)
+    if (l < 1e-6) { e.vx[i] = 0; e.vy[i] = 0; return }
+    const vx = (dx / l) * vel, vy = (dy / l) * vel
+    e.vx[i] = vx; e.vy[i] = vy
+    this.integrar(i, passa)
+  }
+
+  /** aplica a velocidade guardada com colisao */
+  integrar(i: number, passa: Uint8Array): void {
+    const e = this.e, g = this.grade
+    const x = e.x[i], y = e.y[i]
+    let nx = x + e.vx[i] * DT, ny = y + e.vy[i] * DT
+    const maxX = g.W * CEL - 0.01, maxY = g.H * CEL - 0.01
+    if (nx < 0.01) nx = 0.01; else if (nx > maxX) nx = maxX
+    if (ny < 0.01) ny = 0.01; else if (ny > maxY) ny = maxY
+    if (passa[g.tipo[g.cel(nx, ny)]]) { e.x[i] = nx; e.y[i] = ny; return }
+    if (passa[g.tipo[g.cel(nx, y)]]) { e.x[i] = nx; e.vy[i] = 0; return }
+    if (passa[g.tipo[g.cel(x, ny)]]) { e.y[i] = ny; e.vx[i] = 0; return }
+    e.vx[i] = -e.vx[i] * 0.5; e.vy[i] = -e.vy[i] * 0.5
+  }
+
+  /** passo em direcao ao centro (com jitter) da celula n */
+  moverParaCelula(i: number, n: number, vel: number, passa: Uint8Array): void {
+    const g = this.grade, j = this.jitter(i), j2 = this.jitter(i + 7919)
+    this.mover(i, g.centroX(n) + j - this.e.x[i], g.centroY(n) + j2 - this.e.y[i], vel, passa)
+  }
+
+  ehPortaoOuLivre(c: number): boolean { const t = this.grade.tipo[c]; return t === G_LIVRE || t === G_PORTAO }
+
+  contarPopulacao(): void {
+    const e = this.e
+    let c = 0, z = 0, s = 0
+    for (let i = 0; i < e.hi; i++) { const t = e.tipo[i]; if (t === T_CIVIL) c++; else if (t === T_ZUMBI) z++; else if (t === T_SOLDADO) s++ }
+    this.nCivis = c; this.nZumbis = z; this.nSoldados = s
+  }
+
+  /** ocupacao dos predios + lista por predio (ordenacao por contagem) */
+  contarOcupacao(): void {
+    const e = this.e, nP = this.interiores.length
+    this.ocCiv.fill(0); this.ocSold.fill(0); this.ocZumb.fill(0)
+    const ini = this.ocInicio
+    ini.fill(0)
+    let dentro = 0
+    for (let i = 0; i < e.hi; i++) {
+      const b = e.camada[i]
+      if (b < 0 || e.tipo[i] === T_VAZIO) continue
+      ini[b + 1]++; dentro++
+      const t = e.tipo[i]
+      if (t === T_CIVIL) this.ocCiv[b]++; else if (t === T_SOLDADO) this.ocSold[b]++; else this.ocZumb[b]++
+    }
+    for (let b = 1; b <= nP; b++) ini[b] += ini[b - 1]
+    if (this.ocItens.length < dentro) this.ocItens = new Int32Array(dentro * 2)
+    if (!this.ocPos || this.ocPos.length < nP) this.ocPos = new Int32Array(nP)
+    const pos = this.ocPos
+    pos.set(ini.subarray(0, nP))
+    for (let i = 0; i < e.hi; i++) { const b = e.camada[i]; if (b >= 0 && e.tipo[i] !== T_VAZIO) this.ocItens[pos[b]++] = i }
+  }
+
+  /** zumbis da rua por bloco de 4x4 celulas (12 m): mira de helicoptero e IA */
+  densidadeZumbis(): Int32Array {
+    const bw = Math.ceil(this.W / 4), bh = Math.ceil(this.H / 4)
+    if (!this.densidade) this.densidade = new Int32Array(bw * bh)
+    if (this.densidadePasso === this.passo) return this.densidade
+    const d = this.densidade, e = this.e, W = this.W
+    d.fill(0)
+    for (let i = 0; i < e.hi; i++) {
+      if (e.tipo[i] !== T_ZUMBI || e.camada[i] >= 0) continue
+      const c = this.celDe[i]
+      if (c < 0) continue
+      const cx = c % W, cy = (c - cx) / W
+      d[(cy >> 2) * bw + (cx >> 2)]++
+    }
+    this.densidadePasso = this.passo
+    return d
+  }
+
+  estadoCivilSeguro(i: number): boolean {
+    const s = this.e.estado[i]
+    return s === C_SALVO || s === C_ABRIGADO || s === C_HOLD
+  }
+
+  /** usado pelos testes e pela IA */
+  contarCivis(): { calmos: number; panico: number; salvos: number; abrigados: number } {
+    const e = this.e
+    let calmos = 0, panico = 0, salvos = 0, abrigados = 0
+    for (let i = 0; i < e.hi; i++) {
+      if (e.tipo[i] !== T_CIVIL) continue
+      const s = e.estado[i]
+      if (s === C_CALMO) calmos++; else if (s === C_PANICO) panico++; else if (s === C_SALVO || s === C_HOLD) salvos++; else abrigados++
+    }
+    return { calmos, panico, salvos, abrigados }
+  }
+
+  hpSegmento(): number { return HP.muroSegmento }
+}
