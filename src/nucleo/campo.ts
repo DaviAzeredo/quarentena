@@ -25,7 +25,7 @@ export class CalculadorCampo {
    * dist: saida (INF onde nao alcanca). passa: tabela por tipo de celula (1 = passavel).
    * fontes/iniciais: nF fontes. limite: nao expande alem deste custo.
    */
-  calcular(dist: Uint16Array, tipo: Uint8Array, passa: Uint8Array, fontes: Int32Array, iniciais: Uint16Array | null, nF: number, limite: number): void {
+  calcular(dist: Uint16Array, tipo: Uint8Array, passa: Uint8Array, fontes: Int32Array, iniciais: Uint16Array | null, nF: number, limite: number, mascara: Uint16Array | null = null): void {
     const W = this.W, H = this.H
     dist.fill(INF)
     if (nF === 0) return
@@ -38,7 +38,7 @@ export class CalculadorCampo {
     for (let k = 0; k < nF; k++) this.ordem[cont[this.chaves[k]]++] = k
     let prox = 0
 
-    const b = this.baldes, tam = this.tam
+    const b = this.baldes, tam = this.tam, mk = mascara
     tam.fill(0)
     let pendentes = 0
     let d = this.chaves[this.ordem[0]]
@@ -65,14 +65,14 @@ export class CalculadorCampo {
         const e = x > 0 && passa[tipo[c - 1]] === 1, dd = x < W - 1 && passa[tipo[c + 1]] === 1
         const s = y > 0 && passa[tipo[c - W]] === 1, nn = y < H - 1 && passa[tipo[c + W]] === 1
         const d2 = d + 2, d3 = d + 3
-        if (e && d2 < dist[c - 1]) { dist[c - 1] = d2; b[d2 & 3][tam[d2 & 3]++] = c - 1; pendentes++ }
-        if (dd && d2 < dist[c + 1]) { dist[c + 1] = d2; b[d2 & 3][tam[d2 & 3]++] = c + 1; pendentes++ }
-        if (s && d2 < dist[c - W]) { dist[c - W] = d2; b[d2 & 3][tam[d2 & 3]++] = c - W; pendentes++ }
-        if (nn && d2 < dist[c + W]) { dist[c + W] = d2; b[d2 & 3][tam[d2 & 3]++] = c + W; pendentes++ }
-        if (e && s && passa[tipo[c - W - 1]] && d3 < dist[c - W - 1]) { dist[c - W - 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c - W - 1; pendentes++ }
-        if (dd && s && passa[tipo[c - W + 1]] && d3 < dist[c - W + 1]) { dist[c - W + 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c - W + 1; pendentes++ }
-        if (e && nn && passa[tipo[c + W - 1]] && d3 < dist[c + W - 1]) { dist[c + W - 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c + W - 1; pendentes++ }
-        if (dd && nn && passa[tipo[c + W + 1]] && d3 < dist[c + W + 1]) { dist[c + W + 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c + W + 1; pendentes++ }
+        if (e && d2 < dist[c - 1] && (mk === null || mk[c - 1] !== INF)) { dist[c - 1] = d2; b[d2 & 3][tam[d2 & 3]++] = c - 1; pendentes++ }
+        if (dd && d2 < dist[c + 1] && (mk === null || mk[c + 1] !== INF)) { dist[c + 1] = d2; b[d2 & 3][tam[d2 & 3]++] = c + 1; pendentes++ }
+        if (s && d2 < dist[c - W] && (mk === null || mk[c - W] !== INF)) { dist[c - W] = d2; b[d2 & 3][tam[d2 & 3]++] = c - W; pendentes++ }
+        if (nn && d2 < dist[c + W] && (mk === null || mk[c + W] !== INF)) { dist[c + W] = d2; b[d2 & 3][tam[d2 & 3]++] = c + W; pendentes++ }
+        if (e && s && passa[tipo[c - W - 1]] && d3 < dist[c - W - 1] && (mk === null || mk[c - W - 1] !== INF)) { dist[c - W - 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c - W - 1; pendentes++ }
+        if (dd && s && passa[tipo[c - W + 1]] && d3 < dist[c - W + 1] && (mk === null || mk[c - W + 1] !== INF)) { dist[c - W + 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c - W + 1; pendentes++ }
+        if (e && nn && passa[tipo[c + W - 1]] && d3 < dist[c + W - 1] && (mk === null || mk[c + W - 1] !== INF)) { dist[c + W - 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c + W - 1; pendentes++ }
+        if (dd && nn && passa[tipo[c + W + 1]] && d3 < dist[c + W + 1] && (mk === null || mk[c + W + 1] !== INF)) { dist[c + W + 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c + W + 1; pendentes++ }
       }
       d++
       injeta(d)

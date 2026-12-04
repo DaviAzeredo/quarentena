@@ -42,13 +42,16 @@ describe('campo de fluxo (Dial)', () => {
 })
 
 describe('hash espacial', () => {
-  it('bate com forca bruta', () => {
+  it('bate com forca bruta e reconstrui limpo', () => {
     const n = 2000, celulas = 400, celDe = new Int32Array(n)
     for (let i = 0; i < n; i++) celDe[i] = (i * 7919) % 5 === 0 ? -1 : (i * 104729) % celulas
     const h = new HashEspacial(celulas, n)
+    h.construir(celDe.map((v) => (v + 7) % celulas), n) // passo anterior com outras celulas
     h.construir(celDe, n)
     for (let c = 0; c < celulas; c++) {
-      const viaHash = Array.from(h.itens.subarray(h.inicio[c], h.inicio[c + 1])).sort((a, b) => a - b)
+      const viaHash: number[] = []
+      for (let i = h.cabeca[c]; i >= 0; i = h.prox[i]) viaHash.push(i)
+      // ja vem em ordem crescente (determinismo)
       const bruto: number[] = []
       for (let i = 0; i < n; i++) if (celDe[i] === c) bruto.push(i)
       expect(viaHash).toEqual(bruto)
@@ -88,16 +91,14 @@ describe('determinismo', () => {
 })
 
 describe('zona segura e muro', () => {
-  it('muro barra zumbi e portao deixa civil entrar', () => {
+  it('muro barra zumbi e civil atravessa o muro', () => {
     const s = new Simulacao(mapaVazio(300, 300), { semente: 3, populacao: 0, jogadores: solo })
     const m = s.m
     expect(s.m.jogadores[0].dinheiro).toBe(12000)
     s.tick([{ j: 0, k: 'zona', a: [120, 120, 200, 120, 200, 200, 120, 200] }])
     expect(m.zonas.length).toBe(1)
     expect(m.grade.tipo[m.grade.cel(120, 160)]).toBe(G_MURO)
-    s.tick([{ j: 0, k: 'portao', a: [120, 160] }])
-    expect(m.segmentos.some((sg) => sg.portao)).toBe(true)
-    // civil em panico do lado de fora vai pro portao; zumbi do lado de fora nao entra
+    // civil em panico do lado de fora atravessa o muro; zumbi do lado de fora nao entra
     const civ = m.e.criar(T_CIVIL, 60, 160)
     m.e.estado[civ] = 1; m.e.folego[civ] = 255
     const z = m.criarZumbi(20, 160, -1)

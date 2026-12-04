@@ -1,5 +1,10 @@
 [
  {
+  "id": "zonasul",
+  "nome": "Zona Sul: Leme, Copacabana, Ipanema e Lagoa, Rio de Janeiro",
+  "populacao": 100000
+ },
+ {
   "id": "copacabana",
   "nome": "Copacabana, Rio de Janeiro",
   "populacao": 100000
@@ -7,6 +12,6 @@
  {
   "id": "fundao",
   "nome": "Ilha do Fundão e pontes, Rio de Janeiro",
-  "populacao": 78831
+  "populacao": 100000
  }
 ]

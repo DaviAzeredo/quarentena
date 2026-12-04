@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { gerarCidade } from './mapa.ts'
 import { Simulacao, type Comando } from './sim.ts'
 import { TIME_EXERCITO, TIME_ZUMBI } from './mundo.ts'
-import { G_ATIRADOR, G_INFANTARIA, M_BRUTAMONTE } from './constantes.ts'
+import { G_ATIRADOR, G_INFANTARIA, M_BAIACU } from './constantes.ts'
 
 /**
  * 2 x 2: quatro pares, cada um com sua Simulacao, recebendo os mesmos lotes do host.
@@ -25,7 +25,7 @@ describe('lockstep 2 x 2', () => {
       [4, [{ j: 0, k: 'portao', a: [375, 300] }, { j: 1, k: 'hold', a: [600, 600] }]],
       [5, [{ j: 0, k: 'pronto', a: [] }, { j: 1, k: 'pronto', a: [] }, { j: 2, k: 'pronto', a: [] }, { j: 3, k: 'pronto', a: [] }]],
       [60, [{ j: 1, k: 'guarnicao', a: [alto.id, G_INFANTARIA, 2] }, { j: 2, k: 'grito', a: [900, 200] }]],
-      [90, [{ j: 0, k: 'bomba', a: [880, 180, 940, 220] }, { j: 3, k: 'mutar', a: [200, 800, M_BRUTAMONTE] }, { j: 2, k: 'marca', a: [400, 280] }]],
+      [90, [{ j: 0, k: 'bomba', a: [880, 180, 940, 220] }, { j: 3, k: 'mutar', a: [200, 800, M_BAIACU] }, { j: 2, k: 'marca', a: [400, 280] }]],
       [120, [{ j: 1, k: 'heli', a: [500, 500] }, { j: 0, k: 'vel', a: [4] }]],
     ])
     const assinaturas: number[][] = [[], [], [], []]

@@ -14,7 +14,7 @@ interface MapaInfo { id: string; nome: string; populacao: number }
 let mapas: MapaInfo[] = [{ id: 'procedural', nome: 'Cidade procedural (rio e pontes)', populacao: 30000 }]
 
 async function carregarMapa(id: string, semente: number): Promise<MapaCompacto> {
-  if (id === 'procedural') return gerarCidade(semente, 1400, 1200)
+  if (id === 'procedural') return gerarCidade(semente, 2100, 1800)
   const r = await fetch(`mapas/${id}.json`)
   if (!r.ok) throw new Error('mapa ' + id + ' indisponivel')
   return r.json()
@@ -47,9 +47,9 @@ async function iniciarPartida(cfgSala: ConfigSala, membros: MembroSala[], meuIdx
   if (mapa.atribuicao) ui.avisar(mapa.atribuicao)
   const fps = document.createElement('div'); fps.className = 'fps'; uiRaiz.append(fps)
   jogo.aoQuadro = (q) => {
-    ui.atualizar(q.hud)
     if (relogio) relogio.processado = q.tick
     if (papel === 'cliente') conexao!.enviar({ t: 'ack', tick: q.tick })
+    try { ui.atualizar(q.hud) } catch (e) { console.error(e) }
     if (q.assinaturaTick >= 0) {
       assinaturas.set(q.assinaturaTick, q.assinatura)
       if (papel === 'host') host!.minhaAssinatura(q.assinaturaTick, q.assinatura)
@@ -75,7 +75,7 @@ async function iniciarPartida(cfgSala: ConfigSala, membros: MembroSala[], meuIdx
     })
   }
   if (host) host.aoDesync = (t) => ui.avisar('Dessincronia no tick ' + t)
-  const sair = () => { relogio?.parar(); jogo.parar(); host?.fechar(); conexao?.fechar(); partidaAtual = null; uiRaiz.innerHTML = ''; mostrarMenu() }
+  const sair = () => { ui.destruir(); relogio?.parar(); jogo.parar(); host?.fechar(); conexao?.fechar(); partidaAtual = null; uiRaiz.innerHTML = ''; mostrarMenu() }
   ui.aoSair = sair
   partidaAtual = { parar: sair }
   ;(window as unknown as { quarentena: unknown }).quarentena = { jogo, ui, relogio: () => relogio, assinaturas }

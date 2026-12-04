@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { CORES_DONO } from './pontos.ts'
+import { DRONE } from '../nucleo/constantes.ts'
 
 const MAX_TIROS = 3000
 const MAX_EXPL = 256
@@ -20,6 +21,7 @@ export class Efeitos {
   private explMat: THREE.ShaderMaterial
   private aeronaves = new THREE.Group()
   private formas: THREE.Mesh[] = []
+  private varreduras: THREE.LineLoop[] = []
 
   constructor() {
     const g = new THREE.BufferGeometry()
@@ -62,7 +64,7 @@ export class Efeitos {
         this.explPos[i * 3] = ev[k + 1]; this.explPos[i * 3 + 1] = 1; this.explPos[i * 3 + 2] = -ev[k + 2]
         this.explR[i] = ev[k + 3]; this.explT[i] = 0
         k += 4
-      } else if (t === 3 || t === 4) k += 4
+      } else if (t === 3 || t === 4 || t === 6) k += 4
       else break
     }
   }
@@ -108,7 +110,22 @@ export class Efeitos {
       const dx = x - px, dz = -y - pz
       if (dx * dx + dz * dz > 0.01) m.rotation.y = Math.atan2(dx, dz)
       ;(m.material as THREE.MeshBasicMaterial).color.set(t === 1 ? 0xffffff : t === 2 ? 0xff5533 : CORES_DONO[dono] ?? 0xffffff)
-      m.scale.setScalar(t === 2 ? 2.2 : 1.4)
+      m.scale.setScalar(t === 2 ? 2.2 : t === 3 ? 0.7 : 1.4)
+      if (t === 3) (m.material as THREE.MeshBasicMaterial).color.set(0x7ef0ff)
     }
+    // varredura dos drones
+    let nd = 0
+    for (let k = 0; k < n; k++) if (lista[k * 6] === 3) {
+      if (!this.varreduras[nd]) {
+        const pts: THREE.Vector3[] = []
+        for (let q = 0; q < 48; q++) { const a = (q / 48) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * DRONE.raio, 0, Math.sin(a) * DRONE.raio)) }
+        this.varreduras[nd] = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x7ef0ff, transparent: true, opacity: 0.6 }))
+        this.aeronaves.add(this.varreduras[nd])
+      }
+      const r = this.varreduras[nd++]
+      r.visible = true
+      r.position.set(lista[k * 6 + 1], 0.8, -lista[k * 6 + 2])
+    }
+    for (let q = nd; q < this.varreduras.length; q++) this.varreduras[q].visible = false
   }
 }

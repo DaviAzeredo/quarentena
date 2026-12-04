@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MapaCompacto } from './mapa.ts'
 import { Simulacao } from './sim.ts'
 import { FASE_COMBATE, TIME_EXERCITO, TIME_ZUMBI } from './mundo.ts'
-import { M_BRUTAMONTE, M_CORREDOR, T_CIVIL, T_ZUMBI, Z_CONVOCADO } from './constantes.ts'
+import { M_BAIACU, M_CORREDOR, T_CIVIL, T_ZUMBI, Z_CONVOCADO } from './constantes.ts'
 
 const vazio = (l = 400, a = 400): MapaCompacto => ({ versao: 1, nome: 't', largura: l, altura: a, predios: [], ruas: [], agua: [], rios: [], pontes: [], populacaoSugerida: 0, focos: [] })
 function sim(jogadores = [{ time: TIME_EXERCITO, humano: true }, { time: TIME_ZUMBI, humano: true }], l = 400, a = 400) {
@@ -72,8 +72,8 @@ describe('horda', () => {
     return Infinity
   }
   it('brutamonte rompe o muro bem mais rapido que zumbi comum', () => {
-    const comum = tempoParaRomper(0), bruto = tempoParaRomper(M_BRUTAMONTE)
-    expect(bruto).toBeLessThan(comum / 2.5)
+    const comum = tempoParaRomper(0), bruto = tempoParaRomper(M_BAIACU)
+    expect(bruto).toBeLessThan(comum / 2) // decisao de cerco a cada 4 passos arredonda o tempo
   })
 
   it('marca de horda puxa zumbis sem alvo', () => {

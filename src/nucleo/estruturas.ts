@@ -1,8 +1,9 @@
 import {
-  C_SALVO, CEL, CUSTO, G_LIVRE, G_MURO, G_PORTAO, GUARNICOES, HP, LIMITE, S_POSTO, S_SUBINDO, T_CIVIL, T_SOLDADO, T_ZUMBI,
+  C_SALVO, CEL, CUSTO, G_AGUA, HOLD, MELHORIAS, MURO_AVULSO, NIVEL, PRECO_PENTE, REEMBOLSO, U_ENGENHARIA, U_LOGISTICA, U_PENTES, G_LIVRE, G_MURO, G_PORTAO, G_PREDIO, GUARNICOES, HP, LIMITE, S_POSTO, S_SUBINDO, T_CIVIL, T_SOLDADO, T_ZUMBI,
 } from './constantes.ts'
-import { areaPoligono, perimetro, poligonoSimples, pontoNoPoligono } from './geom.ts'
-import { FASE_PREP, TIME_EXERCITO, type Mundo, type Segmento, type Zona } from './mundo.ts'
+import { poligonoSimples, pontoNoPoligono } from './geom.ts'
+import { FASE_COMBATE, FASE_PREP, TIME_EXERCITO, type Guarnicao, type Mundo, type Segmento, type Zona } from './mundo.ts'
+import { Q_ABRIGANDO, ehMovel, novoEsquadrao } from './esquadroes.ts'
 import { interiorDe, posicionarNoNivel, soldadoEntra } from './predios.ts'
 
 function cobrar(m: Mundo, j: number, valor: number): boolean {
@@ -18,86 +19,100 @@ function exercito(m: Mundo, j: number): boolean {
   return true
 }
 
-/** linha 4-conectada entre duas celulas (sem furo diagonal) */
-function linha4(x0: number, y0: number, x1: number, y1: number, f: (x: number, y: number) => void): void {
-  let x = x0, y = y0
-  const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1
-  let err = dx - dy
-  f(x, y)
-  let guarda = dx + dy + 2
-  while ((x !== x1 || y !== y1) && guarda-- > 0) {
-    const e2 = 2 * err
-    let px: boolean
-    if (x === x1) px = false
-    else if (y === y1) px = true
-    else if (e2 > -dy && e2 < dx) px = Math.abs(err - dy) <= Math.abs(err + dx)
-    else px = e2 > -dy
-    if (px) { err -= dy; x += sx } else { err += dx; y += sy }
-    f(x, y)
-  }
-}
-
-/** zona segura: poligono -> interior + muro no perimetro em segmentos de 6 celulas */
+/**
+ * Zona segura moldada pelas ruas. O poligono desenhado so escolhe a area:
+ * - predio com metade ou mais das celulas dentro entra inteiro; o resto sai inteiro
+ * - o muro corre pela calcada, nas celulas livres da regiao que encostam na rua de fora
+ * - porta que liga o lado de fora ao de dentro vira muro (senao a horda atravessa o predio)
+ */
 export function criarZona(m: Mundo, j: number, pts: number[]): boolean {
   if (!exercito(m, j)) return false
-  const g = m.grade, W = g.W
+  const g = m.grade, W = g.W, H = g.H
   if (pts.length < 6 || pts.length / 2 > LIMITE.verticesZona) { m.msg(j, 'Zona precisa de 3 a ' + LIMITE.verticesZona + ' pontos'); return false }
   if (m.zonas.filter((z) => z.dono === j).length >= LIMITE.zonasPorJogador) { m.msg(j, 'Limite de ' + LIMITE.zonasPorJogador + ' zonas'); return false }
   if (!poligonoSimples(pts)) { m.msg(j, 'Zona nao pode se cruzar'); return false }
-  const area = areaPoligono(pts)
-  if (area > LIMITE.areaZona) { m.msg(j, 'Zona grande demais (' + Math.round(area) + ' m2, max ' + LIMITE.areaZona + ')'); return false }
-  if (area < 400) { m.msg(j, 'Zona pequena demais'); return false }
-
-  // perimetro
-  const per: number[] = []
-  const n = pts.length >> 1
-  for (let k = 0; k < n; k++) {
-    const a = k, b = (k + 1) % n
-    const x0 = Math.floor(pts[a * 2] / CEL), y0 = Math.floor(pts[a * 2 + 1] / CEL)
-    const x1 = Math.floor(pts[b * 2] / CEL), y1 = Math.floor(pts[b * 2 + 1] / CEL)
-    linha4(x0, y0, x1, y1, (x, y) => {
-      if (x < 0 || y < 0 || x >= W || y >= g.H) return
-      const c = y * W + x
-      if (per[per.length - 1] !== c && per[0] !== c) per.push(c)
-    })
-  }
-  const naBorda = new Set(per)
-  // interior
+  // 1) celulas cujo centro cai no poligono
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
   for (let k = 0; k < pts.length; k += 2) { x0 = Math.min(x0, pts[k]); x1 = Math.max(x1, pts[k]); y0 = Math.min(y0, pts[k + 1]); y1 = Math.max(y1, pts[k + 1]) }
-  const interior: number[] = []
-  for (let cy = Math.max(0, Math.floor(y0 / CEL)); cy <= Math.min(g.H - 1, Math.floor(y1 / CEL)); cy++)
+  const dentro = new Uint8Array(W * H)
+  const porPredio = new Map<number, number>()
+  for (let cy = Math.max(0, Math.floor(y0 / CEL)); cy <= Math.min(H - 1, Math.floor(y1 / CEL)); cy++)
     for (let cx = Math.max(0, Math.floor(x0 / CEL)); cx <= Math.min(W - 1, Math.floor(x1 / CEL)); cx++) {
       const c = cy * W + cx
-      if (naBorda.has(c)) continue
-      if (pontoNoPoligono((cx + 0.5) * CEL, (cy + 0.5) * CEL, pts)) interior.push(c)
+      if (!pontoNoPoligono((cx + 0.5) * CEL, (cy + 0.5) * CEL, pts) || g.tipo[c] === G_AGUA) continue
+      dentro[c] = 1
+      if (g.tipo[c] === G_PREDIO) porPredio.set(g.predio[c], (porPredio.get(g.predio[c]) ?? 0) + 1)
     }
-  for (const c of per) if (g.zona[c] > 0 || g.tipo[c] === G_MURO || g.tipo[c] === G_PORTAO) { m.msg(j, 'Zona encosta em outra'); return false }
-  for (const c of interior) if (g.zona[c] > 0 || g.tipo[c] === G_MURO || g.tipo[c] === G_PORTAO) { m.msg(j, 'Zona sobre outra'); return false }
-  // nenhum zumbi dentro
-  const dentro = new Uint8Array(g.tipo.length)
-  for (const c of interior) dentro[c] = 1
-  for (const c of per) dentro[c] = 1
+  // 2) predio entra inteiro ou sai inteiro
+  const incluidos: number[] = []
+  for (const [b, n] of porPredio) {
+    if (n * 2 >= g.predios[b].celulas) incluidos.push(b)
+  }
+  const incl = new Set(incluidos)
+  for (let c = 0; c < W * H; c++) {
+    if (g.tipo[c] !== G_PREDIO) continue
+    const b = g.predio[c]
+    if (incl.has(b)) dentro[c] = 1
+    else if (dentro[c]) dentro[c] = 0
+  }
+  // 3) muro: celula livre da regiao que encosta (4-viz) em celula livre de fora;
+  //    porta de predio de fora que cai dentro, e porta de predio de dentro que cai fora
+  const ehMuro = new Uint8Array(W * H)
+  const muro: number[] = []
+  const marcar = (c: number) => { if (!ehMuro[c] && g.tipo[c] === G_LIVRE) { ehMuro[c] = 1; muro.push(c) } }
+  for (let c = 0; c < W * H; c++) {
+    if (!dentro[c] || g.tipo[c] !== G_LIVRE) continue
+    const x = c % W, y = (c - x) / W
+    if (x === 0 || y === 0 || x === W - 1 || y === H - 1) { marcar(c); continue }
+    for (const n of [c - 1, c + 1, c - W, c + W]) if (!dentro[n] && (g.tipo[n] === G_LIVRE || g.tipo[n] === G_PORTAO)) { marcar(c); break }
+  }
+  for (const p of g.predios) for (const c of p.portas) {
+    if (incl.has(p.id) && !dentro[c]) marcar(c) // porta de dentro abrindo para fora: lacrada
+    else if (!incl.has(p.id) && dentro[c]) marcar(c) // predio de fora com porta para dentro: lacrada
+  }
+  let area = 0
+  for (let c = 0; c < W * H; c++) if (dentro[c]) area++
+  area *= CEL * CEL
+  if (area > LIMITE.areaZona) { m.msg(j, 'Zona grande demais (' + Math.round(area) + ' m2, max ' + LIMITE.areaZona + ')'); return false }
+  if (area < 400 || !muro.length) { m.msg(j, 'Zona pequena demais'); return false }
+  for (let c = 0; c < W * H; c++) if (dentro[c] && (g.zona[c] > 0 || g.tipo[c] === G_MURO || g.tipo[c] === G_PORTAO)) { m.msg(j, 'Zona encosta em outra'); return false }
+  for (const c of muro) if (g.zona[c] > 0) { m.msg(j, 'Zona encosta em outra'); return false }
   const e = m.e
   for (let i = 0; i < e.hi; i++) if (e.tipo[i] === T_ZUMBI && e.camada[i] < 0 && dentro[g.cel(e.x[i], e.y[i])]) { m.msg(j, 'Ha zumbis dentro da area'); return false }
+  for (const b of incluidos) if (m.ocZumb[b] > 0) { m.msg(j, 'Ha zumbis dentro de um predio da area'); return false }
 
-  const custo = CUSTO.zonaBase + perimetro(pts) * CUSTO.muroPorM
+  const custo = CUSTO.zonaBase + muro.length * CEL * CUSTO.muroPorM
   if (!cobrar(m, j, custo)) return false
 
   const zid = m.zonas.length
-  const z: Zona = { id: zid, dono: j, pts: pts.slice(), segmentos: [], portoes: 0, rompida: false, caida: false, zumbisDentro: 0, area }
+  const z: Zona = { id: zid, dono: j, pts: pts.slice(), celulas: [], segmentos: [], portoes: 0, rompida: false, caida: false, zumbisDentro: 0, area }
   m.zonas.push(z)
-  for (const c of interior) g.zona[c] = zid + 1
-  // muro: so em celula livre; predio e agua ja bloqueiam
-  let atual: Segmento | null = null
-  for (const c of per) {
-    if (g.tipo[c] !== G_LIVRE) { atual = null; continue }
-    if (!atual || atual.celulas.length >= 6) {
-      atual = { id: m.segmentos.length, zona: zid, celulas: [], hp: HP.muroSegmento, hpMax: HP.muroSegmento, portao: false, rompido: false }
-      m.segmentos.push(atual); z.segmentos.push(atual.id)
+  for (let c = 0; c < W * H; c++) if (dentro[c] && !ehMuro[c]) { g.zona[c] = zid + 1; z.celulas.push(c) }
+  // segmentos: percorre cada trecho de muro conectado (8-viz) e corta a cada 6 celulas
+  const visto = new Uint8Array(W * H)
+  for (const c0 of muro) {
+    if (visto[c0]) continue
+    const fila = [c0]
+    visto[c0] = 1
+    let atual: Segmento | null = null
+    for (let k = 0; k < fila.length; k++) {
+      const c = fila[k]
+      if (!atual || atual.celulas.length >= 6) {
+        const hp = HP.muroSegmento * engenharia(m, j)
+        const novo: Segmento = { id: m.segmentos.length, zona: zid, dono: j, celulas: [], hp, hpMax: hp, portao: false, rompido: false }
+        atual = novo
+        m.segmentos.push(novo); z.segmentos.push(novo.id)
+      }
+      atual.celulas.push(c)
+      g.tipo[c] = G_MURO; g.seg[c] = atual.id
+      const x = c % W, y = (c - x) / W
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue
+        const n = ny * W + nx
+        if (ehMuro[n] && !visto[n]) { visto[n] = 1; fila.push(n) }
+      }
     }
-    atual.celulas.push(c)
-    g.tipo[c] = G_MURO; g.seg[c] = atual.id
   }
   // civis no muro vao para dentro; civis dentro ficam salvos
   for (let i = 0; i < e.hi; i++) {
@@ -117,8 +132,8 @@ export function criarZona(m: Mundo, j: number, pts: number[]): boolean {
 export function criarPortao(m: Mundo, j: number, x: number, y: number): boolean {
   if (!exercito(m, j)) return false
   const g = m.grade
-  const c = m.celulaLivrePerto(x, y, (cc) => g.tipo[cc] === G_MURO && m.zonas[m.segmentos[g.seg[cc]].zona].dono === j, 3)
-  if (c < 0) { m.msg(j, 'Toque perto do seu muro'); return false }
+  const c = m.celulaLivrePerto(x, y, (cc) => g.tipo[cc] === G_MURO && m.segmentos[g.seg[cc]].dono === j && m.segmentos[g.seg[cc]].zona >= 0, 3)
+  if (c < 0) { m.msg(j, 'Toque perto do muro da sua zona'); return false }
   const s = m.segmentos[g.seg[c]]
   const z = m.zonas[s.zona]
   if (z.portoes >= LIMITE.portoesPorZona) { m.msg(j, 'Limite de portoes na zona'); return false }
@@ -127,7 +142,8 @@ export function criarPortao(m: Mundo, j: number, x: number, y: number): boolean 
   const vizinha = s.celulas[k + 1] ?? s.celulas[k - 1]
   const cels = vizinha !== undefined ? [c, vizinha] : [c]
   s.celulas = s.celulas.filter((cc) => !cels.includes(cc))
-  const p: Segmento = { id: m.segmentos.length, zona: s.zona, celulas: cels, hp: HP.portao, hpMax: HP.portao, portao: true, rompido: false }
+  const hpP = HP.portao * engenharia(m, j)
+  const p: Segmento = { id: m.segmentos.length, zona: s.zona, dono: j, celulas: cels, hp: hpP, hpMax: hpP, portao: true, rompido: false }
   m.segmentos.push(p); z.segmentos.push(p.id); z.portoes++
   for (const cc of cels) { g.tipo[cc] = G_PORTAO; g.seg[cc] = p.id }
   g.versao++; m.versaoEstruturas++
@@ -145,17 +161,19 @@ export function romper(m: Mundo, s: Segmento): void {
   const g = m.grade
   s.hp = 0; s.rompido = true
   for (const c of s.celulas) { g.tipo[c] = G_LIVRE; g.seg[c] = -1 }
-  m.zonas[s.zona].rompida = true
+  if (s.zona >= 0) m.zonas[s.zona].rompida = true
   if (s.celulas.length) m.eventos.push(4, g.centroX(s.celulas[0]), g.centroY(s.celulas[0]), 0)
   g.versao++; m.versaoEstruturas++
 }
 
-export function criarHold(m: Mundo, j: number, x: number, y: number): boolean {
+/** ponto de contencao com raio escolhido (custo proporcional ao raio externo) */
+export function criarHold(m: Mundo, j: number, x: number, y: number, raio: number = HOLD.padrao): boolean {
   if (!exercito(m, j)) return false
   if (m.holds.filter((h) => h.dono === j).length >= LIMITE.holdsPorJogador) { m.msg(j, 'Limite de pontos de contencao'); return false }
   if (m.grade.tipo[m.grade.cel(x, y)] !== G_LIVRE) { m.msg(j, 'Ponto precisa estar na rua'); return false }
-  if (!cobrar(m, j, CUSTO.hold)) return false
-  m.holds.push({ id: m.novoId(), dono: j, x, y, rExt: 28, rInt: 9 })
+  const r = Math.max(HOLD.min, Math.min(HOLD.max, Math.round(raio || HOLD.padrao)))
+  if (!cobrar(m, j, precoHold(r))) return false
+  m.holds.push({ id: m.novoId(), dono: j, x, y, rExt: r, rInt: Math.max(5, Math.round((r * 9) / 28)) })
   m.versaoEstruturas++
   return true
 }
@@ -186,14 +204,21 @@ export function criarBarricada(m: Mundo, j: number, p: number, nivel: number): b
   if (!pr) return false
   if (nivel < 0) {
     if (!pr.portas.length) { m.msg(j, 'Predio sem porta'); return false }
-    if (!cobrar(m, j, CUSTO.barricadaPorta)) return false
-    m.portaHp[p] = HP.barricadaPorta
+    const max = Math.round(HP.barricadaPorta * engenharia(m, j))
+    const falta = max - m.portaHp[p]
+    if (falta <= 0) { m.msg(j, 'Barricada da porta ja esta inteira'); return false }
+    if (!cobrar(m, j, Math.ceil((CUSTO.barricadaPorta * Math.min(falta, HP.barricadaPorta)) / HP.barricadaPorta))) return false
+    m.portaHp[p] = max
+    m.msg(j, m.portaHp[p] === falta ? 'Porta barricada: zumbi tem que derrubar antes de entrar' : 'Barricada da porta consertada')
   } else {
     if (nivel < 1 || nivel > pr.andares) { m.msg(j, 'Andar invalido'); return false }
-    if (!cobrar(m, j, CUSTO.barricadaPatamar)) return false
     let bar = m.patamar.get(p)
+    const falta = HP.barricadaPatamar - (bar ? bar[nivel] : 0)
+    if (falta <= 0) { m.msg(j, 'Patamar do andar ' + nivel + ' ja esta barricado'); return false }
+    if (!cobrar(m, j, Math.ceil((CUSTO.barricadaPatamar * falta) / HP.barricadaPatamar))) return false
     if (!bar) { bar = new Int16Array(pr.andares + 1); m.patamar.set(p, bar) }
     bar[nivel] = HP.barricadaPatamar
+    m.msg(j, 'Patamar do andar ' + nivel + ' barricado: a horda para na escada ate quebrar')
   }
   m.versaoEstruturas++
   return true
@@ -208,7 +233,7 @@ export function criarGuarnicao(m: Mundo, j: number, p: number, tipo: number, niv
   const pr = m.grade.predios[p], st = GUARNICOES[tipo]
   if (!pr || !st) return false
   if (nivel < 0 || nivel > pr.andares) { m.msg(j, 'Andar invalido'); return false }
-  if (m.guarnicaoDe[p] + st.soldados > 12) { m.msg(j, 'Predio lotado'); return false }
+  if (m.guarnicaoDe[p] + st.soldados > m.lotacao(p)) { m.msg(j, 'Predio lotado (' + m.lotacao(p) + ' soldados)'); return false }
   const emPrep = m.fase === FASE_PREP
   if (!emPrep && !pr.portas.length) { m.msg(j, 'Predio sem porta: so na preparacao'); return false }
   if (!emPrep) {
@@ -218,8 +243,13 @@ export function criarGuarnicao(m: Mundo, j: number, p: number, tipo: number, niv
   }
   if (!cobrar(m, j, st.custo)) return false
   interiorDe(m, p)
-  const gu = { id: m.novoId(), predio: p, andar: nivel, tipo, dono: j, pentes: st.pentes, municao: st.pente, recarga: 0, soldados: [] as number[], ativa: true }
-  m.guarnicoes.push(gu)
+  const gu: Guarnicao = ehMovel(tipo) ? novoEsquadrao(m, j, p, nivel) : {
+    id: m.novoId(), predio: p, andar: nivel, tipo, dono: j, pentes: st.pentes + 2 * (m.jogadores[j]?.melhorias[U_PENTES] ?? 0), municao: st.pente, recarga: 0, soldados: [], ativa: true,
+    movel: false, modo: 0, dx: 0, dy: 0, ax: pr.cx, ay: pr.cy, campo: null, campoCel: -1, calmo: 0, ameaca: 0, zx: 0, zy: 0,
+    nivel: 1, investido: st.custo, fogo: 0, fx: 0, fy: 0, campoVer: -1, cheio: 0,
+  }
+  if (!gu.movel) m.guarnicoes.push(gu)
+  else if (!emPrep) gu.modo = Q_ABRIGANDO
   const g = m.grade
   for (let k = 0; k < st.soldados; k++) {
     const c = pr.portas[0] ?? g.cel(pr.cx, pr.cy)
@@ -231,7 +261,137 @@ export function criarGuarnicao(m: Mundo, j: number, p: number, tipo: number, niv
     else { m.celDe[i] = c; soldadoEntra(m, i, p); m.e.estado[i] = S_SUBINDO }
     m.nSoldados++
   }
-  m.guarnicaoDe[p] += gu.soldados.length
+  gu.cheio = gu.soldados.length
+  if (!gu.movel) m.guarnicaoDe[p] += gu.soldados.length
   m.versaoEstruturas++
+  return true
+}
+
+/** vida extra das melhorias de engenharia */
+function engenharia(m: Mundo, j: number): number { return 1 + 0.25 * (m.jogadores[j]?.melhorias[U_ENGENHARIA] ?? 0) }
+/** desconto da logistica (reabastecer e subir nivel) */
+function logistica(m: Mundo, j: number): number { return 1 - 0.25 * (m.jogadores[j]?.melhorias[U_LOGISTICA] ?? 0) }
+
+export function precoHold(r: number): number { return Math.round((CUSTO.hold * r) / HOLD.padrao) }
+export function precoNivel(m: Mundo, gu: Guarnicao): number {
+  if (gu.nivel >= NIVEL.max) return 0
+  return Math.round(GUARNICOES[gu.tipo].custo * NIVEL.preco[gu.nivel - 1] * logistica(m, gu.dono))
+}
+export function precoPente(m: Mundo, gu: Guarnicao): number { return Math.max(1, Math.round(GUARNICOES[gu.tipo].custo * PRECO_PENTE * logistica(m, gu.dono))) }
+export function pentesMax(m: Mundo, gu: Guarnicao): number { return GUARNICOES[gu.tipo].pentes + 2 * (m.jogadores[gu.dono]?.melhorias[U_PENTES] ?? 0) }
+/** reembolso: fracao da fase vezes a tropa que ainda esta viva (esquadrao quase morto vale pouco) */
+export function valorReembolso(m: Mundo, gu: Guarnicao): number {
+  const cheio = gu.cheio || (gu.movel ? 8 : GUARNICOES[gu.tipo].soldados)
+  const vivos = Math.min(1, gu.soldados.length / cheio)
+  return Math.floor(gu.investido * (m.fase === FASE_PREP ? REEMBOLSO.preparacao : REEMBOLSO.combate) * vivos)
+}
+
+function minha(m: Mundo, j: number, id: number): Guarnicao | null {
+  const gu = m.guarnicoes.find((g) => g.id === id && g.ativa)
+  if (!gu || gu.dono !== j) return null
+  return gu
+}
+
+/** sobe a guarnicao (ou esquadrao) um nivel: mais dano, cadencia, alcance e pente */
+export function subirNivel(m: Mundo, j: number, id: number): boolean {
+  const gu = minha(m, j, id)
+  if (!gu) return false
+  if (gu.nivel >= NIVEL.max) { m.msg(j, 'Ja esta no nivel maximo'); return false }
+  const preco = precoNivel(m, gu)
+  if (!cobrar(m, j, preco)) return false
+  gu.nivel++; gu.investido += preco
+  m.msg(j, GUARNICOES[gu.tipo].nome + ' no nivel ' + gu.nivel)
+  m.versaoEstruturas++
+  return true
+}
+
+/** desfaz a guarnicao: devolve o investido (inteiro na preparacao, metade no surto); os soldados vao embora */
+export function reembolsar(m: Mundo, j: number, id: number): boolean {
+  const gu = minha(m, j, id)
+  if (!gu) return false
+  const valor = valorReembolso(m, gu)
+  const e = m.e
+  for (const i of gu.soldados.slice()) {
+    if (e.tipo[i] !== T_SOLDADO) continue
+    if (e.camada[i] >= 0 && e.degrau[i] > 0) m.interiores[e.camada[i]]?.liberarDegrau(e.andar[i], e.degrau[i])
+    e.remover(i); m.nSoldados--
+  }
+  if (!gu.movel && gu.predio >= 0) m.guarnicaoDe[gu.predio] = Math.max(0, m.guarnicaoDe[gu.predio] - gu.soldados.length)
+  gu.soldados = []; gu.ativa = false
+  m.jogadores[j].dinheiro += valor
+  m.msg(j, 'Reembolso: $' + valor)
+  m.versaoEstruturas++
+  return true
+}
+
+/** pentes de volta ao maximo (so faz sentido fora da zona: dentro a recarga e infinita) */
+export function reabastecer(m: Mundo, j: number, id: number): boolean {
+  const gu = minha(m, j, id)
+  if (!gu) return false
+  const falta = pentesMax(m, gu) - gu.pentes
+  if (falta <= 0) { m.msg(j, 'Pentes cheios'); return false }
+  if (!cobrar(m, j, falta * precoPente(m, gu))) return false
+  gu.pentes += falta
+  if (gu.municao <= 0 && gu.recarga === 0) gu.recarga = 1
+  m.msg(j, 'Reabastecido: ' + gu.pentes + ' pentes')
+  return true
+}
+
+/** ordem de fogo: o morteiro bate o ponto (ponte, barricada, muro) em vez de procurar zumbi */
+export function ordemDeFogo(m: Mundo, j: number, id: number, x: number, y: number): boolean {
+  const gu = minha(m, j, id)
+  if (!gu || gu.tipo !== 2) return false
+  if (m.fase !== FASE_COMBATE) { m.msg(j, 'Ordem de fogo so no surto'); return false }
+  const st = GUARNICOES[2], pr = m.grade.predios[gu.predio]
+  const z = gu.andar * 3 + 1.5, alc = (st.alcanceBase + st.alcancePorM * z) * NIVEL.alcance[gu.nivel - 1]
+  const dx = x - pr.cx, dy = y - pr.cy, d2 = dx * dx + dy * dy
+  if (d2 > alc * alc || d2 < st.alcanceMin * st.alcanceMin) { m.msg(j, 'Fora do alcance do morteiro (' + Math.round(alc) + ' m)'); return false }
+  gu.fogo = 8; gu.fx = x; gu.fy = y
+  m.msg(j, 'Morteiro: fogo no ponto')
+  return true
+}
+
+/** muro avulso: barra uma rua sem precisar de zona (tambem e ponto destrutivel) */
+export function criarMuro(m: Mundo, j: number, pts: number[]): boolean {
+  if (!exercito(m, j)) return false
+  if (pts.length < 4) return false
+  const g = m.grade
+  let comp = 0
+  for (let k = 0; k + 3 < pts.length; k += 2) { const dx = pts[k + 2] - pts[k], dy = pts[k + 3] - pts[k + 1]; comp += Math.sqrt(dx * dx + dy * dy) }
+  if (comp < 3) return false
+  if (comp > MURO_AVULSO.maxM) { m.msg(j, 'Muro de ate ' + MURO_AVULSO.maxM + ' m'); return false }
+  const cels: number[] = []
+  g.linha(pts, CEL * 0.9, (c) => { if (g.tipo[c] === G_LIVRE && g.zona[c] === 0 && g.portaDe[c] < 0 && cels.indexOf(c) < 0) cels.push(c) })
+  if (!cels.length) { m.msg(j, 'Muro so na rua, fora de zona'); return false }
+  const e = m.e
+  for (const c of cels) for (let i = m.hash.cabeca[c]; i >= 0; i = m.hash.prox[i]) if (e.tipo[i] === T_ZUMBI) { m.msg(j, 'Ha zumbis no caminho do muro'); return false }
+  if (!cobrar(m, j, Math.ceil(comp) * MURO_AVULSO.porM)) return false
+  const hp = HP.muroSegmento * engenharia(m, j)
+  for (let k = 0; k < cels.length; k += 6) {
+    const s: Segmento = { id: m.segmentos.length, zona: -1, dono: j, celulas: cels.slice(k, k + 6), hp, hpMax: hp, portao: false, rompido: false }
+    m.segmentos.push(s)
+    for (const c of s.celulas) { g.tipo[c] = G_MURO; g.seg[c] = s.id }
+  }
+  // quem ficou em cima do muro desce para o lado
+  for (let i = 0; i < e.hi; i++) {
+    if ((e.tipo[i] !== T_CIVIL && e.tipo[i] !== T_SOLDADO) || e.camada[i] >= 0) continue
+    if (g.tipo[g.cel(e.x[i], e.y[i])] !== G_MURO) continue
+    const d = m.celulaLivrePerto(e.x[i], e.y[i], (cc) => g.tipo[cc] === G_LIVRE, 3)
+    if (d >= 0) { e.x[i] = g.centroX(d); e.y[i] = g.centroY(d) }
+  }
+  g.versao++; m.versaoEstruturas++
+  return true
+}
+
+/** melhoria do exercito (tela de loadout): sobe um nivel da melhoria k */
+export function comprarMelhoria(m: Mundo, j: number, k: number): boolean {
+  if (!exercito(m, j)) return false
+  const st = MELHORIAS[k], jog = m.jogadores[j]
+  if (!st) return false
+  const nv = jog.melhorias[k]
+  if (nv >= st.precos.length) { m.msg(j, st.nome + ' ja no maximo'); return false }
+  if (!cobrar(m, j, st.precos[nv])) return false
+  jog.melhorias[k] = nv + 1
+  m.msg(j, st.nome + ' nivel ' + (nv + 1))
   return true
 }

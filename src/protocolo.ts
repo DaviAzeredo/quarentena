@@ -6,6 +6,7 @@ import type { MapaCompacto } from './nucleo/mapa.ts'
 export type ParaWorker =
   | { tipo: 'iniciar'; mapa: MapaCompacto; cfg: ConfigPartida }
   | { tipo: 'ticks'; lote: { tick: number; cmds: Comando[] }[] }
+  | { tipo: 'devolve'; pos: Int16Array; cor: Uint8Array } // buffers voltam para reuso (sem lixo)
 
 /** worker -> main */
 export interface Quadro {

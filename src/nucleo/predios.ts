@@ -1,6 +1,6 @@
 import {
   C_ABRIGADO, C_PANICO, CEL_INT, DEGRAUS, DT, G_PREDIO, INF, MUTACOES, PE_DIREITO, S_POSTO, S_SUBINDO,
-  T_CIVIL, T_SOLDADO, T_ZUMBI, VEL, Z_CACANDO, Z_CERCO,
+  T_CIVIL, T_SOLDADO, T_ZUMBI, VEL, Z_CACANDO, Z_CERCO, Z_EMBOSCADA,
 } from './constantes.ts'
 import { CalculadorCampo, descer } from './campo.ts'
 import { pontoNoPoligono } from './geom.ts'
@@ -130,15 +130,34 @@ export function entrarPredio(m: Mundo, i: number, b: number): void {
   }
 }
 
+/** algum civil ou soldado na rua a ~12 m das portas do predio? */
+function alvoNaPorta(m: Mundo, b: number): boolean {
+  const g = m.grade, W = g.W, H = g.H, cab = m.hashAlvo.cabeca
+  for (const c of g.predios[b].portas) {
+    const cx = c % W, cy = (c - cx) / W
+    for (let dy = -4; dy <= 4; dy++) {
+      const ny = cy + dy
+      if (ny < 0 || ny >= H) continue
+      for (let dx = -4; dx <= 4; dx++) {
+        const nx = cx + dx
+        if (nx < 0 || nx >= W) continue
+        const n = ny * W + nx
+        if (cab[n] >= 0) return true
+      }
+    }
+  }
+  return false
+}
+
 /** sai pela porta k para a rua */
-function sairPredio(m: Mundo, i: number, b: number, k: number): void {
+export function sairPredio(m: Mundo, i: number, b: number, k: number): void {
   const e = m.e, g = m.grade, p = g.predios[b]
   const c = p.portas[k] ?? p.portas[0]
   if (c === undefined) return
   e.camada[i] = -1; e.andar[i] = 0; e.degrau[i] = 0; e.z[i] = 0
   e.x[i] = g.centroX(c) + m.jitter(i) * 0.5; e.y[i] = g.centroY(c) + m.jitter(i + 3) * 0.5
   e.vx[i] = 0; e.vy[i] = 0
-  e.timer[i] = 10 // nao reentra no mesmo instante
+  e.timer[i] = 3 // nao reentra no mesmo instante
 }
 
 /** coloca a entidade direto num nivel (preparacao: tropa ja posicionada) */
@@ -213,7 +232,7 @@ function rumoNivel(m: Mundo, it: Interior, b: number, i: number, alvo: number): 
       // chega ao patamar de cima: barricada segura zumbi
       const bar = m.patamar.get(b)
       if (bar && bar[f + 1] > 0 && e.tipo[i] === T_ZUMBI) {
-        const dano = Math.ceil(MUTACOES[e.sub[i]].danoMuro * 0.5)
+        const dano = Math.ceil(MUTACOES[e.sub[i]].danoMuro * DT)
         bar[f + 1] = Math.max(0, bar[f + 1] - dano)
         if (bar[f + 1] === 0) m.versaoEstruturas++
         e.estado[i] = Z_CERCO
@@ -288,6 +307,16 @@ export function passoInteriores(m: Mundo): void {
       } else if (t === T_SOLDADO) {
         const gu = m.guarnicoes.find((gg) => gg.id === e.alvo[i])
         const nivel = gu ? gu.andar : 0
+        if (gu && gu.movel && gu.modo === 6) {
+          // esquadrao descendo para voltar a rua
+          if (rumoNivel(m, it, b, i, 0)) {
+            const c = it.cel(e.x[i], e.y[i])
+            const kp = it.portasInt.indexOf(c)
+            if (kp >= 0 || it.distPorta[c] === 0 || it.distPorta[c] === INF) { sairPredio(m, i, b, Math.max(0, kp)); e.estado[i] = S_POSTO; e.timer[i] = 0 }
+            else seguirCampo(m, it, i, it.distPorta, VEL.soldado)
+          }
+          continue
+        }
         if (e.estado[i] === S_SUBINDO) {
           if (rumoNivel(m, it, b, i, nivel)) {
             const slot = gu ? gu.soldados.indexOf(i) : 0
@@ -299,13 +328,25 @@ export function passoInteriores(m: Mundo): void {
         }
       } else if (t === T_ZUMBI) {
         if (e.timer[i] > 0) { e.timer[i]--; continue }
+        if (e.estado[i] === Z_EMBOSCADA) {
+          // espera no terreo, perto da porta. Bote: alvo dentro do predio ou passando a 12 m da porta
+          if (nAlvos > 0) { e.estado[i] = Z_CACANDO; e.folego[i] = 1 }
+          else {
+            if (rumoNivel(m, it, b, i, 0) && ((i + m.passo) & 1) === 0 && alvoNaPorta(m, b)) {
+              e.estado[i] = Z_CACANDO; e.folego[i] = 1
+              sairPredio(m, i, b, 0)
+              if (m.eventos.length < 6000) m.eventos.push(6, e.x[i], e.y[i], 0)
+            }
+            continue
+          }
+        }
         // alvo mais proximo no predio (so entre civis e soldados). Guarda o alvo e so
-        // revarre a cada 8 passos: predio cheio vira O(zumbis x alvos / 8)
+        // revarre a cada 4 passos: predio cheio vira O(zumbis x alvos / 4)
         let melhor = -1, dm = 1e9
         const nz = nivelDe(m, i)
         const mi = e.mira[i]
         const valido = mi >= 0 && e.camada[mi] === b && (e.tipo[mi] === T_CIVIL || e.tipo[mi] === T_SOLDADO)
-        if (valido && ((i + m.passo) & 7) !== 0) melhor = mi
+        if (valido && ((i + m.passo) & 3) !== 0) melhor = mi
         else for (let q = 0; q < nAlvos; q++) {
           const j = alvos[q], tj = e.tipo[j]
           if (tj !== T_CIVIL && tj !== T_SOLDADO) continue
@@ -333,7 +374,7 @@ export function passoInteriores(m: Mundo): void {
           const dx = e.x[melhor] - e.x[i], dy = e.y[melhor] - e.y[i], dz = e.z[melhor] - e.z[i]
           if (dx * dx + dy * dy + dz * dz < 0.9) {
             if (e.tipo[melhor] === T_CIVIL) m.infectar(melhor, e.dono[i])
-            else { const hp = e.hp[melhor] - 25; if (hp <= 0) m.infectar(melhor, e.dono[i]); else e.hp[melhor] = hp; e.timer[i] = 8 }
+            else { const hp = e.hp[melhor] - MUTACOES[e.sub[i]].ataque; if (hp <= 0) m.infectar(melhor, e.dono[i]); else e.hp[melhor] = hp; e.timer[i] = 2 }
             continue
           }
           if (mesmo) { moverLaje(m, it, i, dx, dy, velLaje(m, i)); continue }

@@ -1,17 +1,17 @@
-import { CEL, PE_DIREITO, RECARGA, T_CIVIL, T_SOLDADO, T_VAZIO } from './constantes.ts'
+import { CEL, DRONE, DT, PE_DIREITO, RECARGA, T_CIVIL, T_SOLDADO, T_VAZIO } from './constantes.ts'
 import { explosao } from './combate.ts'
 import { TIME_EXERCITO, type Aeronave, type Mundo } from './mundo.ts'
 import { cosseno, seno } from './trig.ts'
 
 const BOMBA_COMP_MAX = 260
 const IMPACTOS = 8
-const HELI_VEL = 3.5 // m por passo
+const HELI_VEL = 35 * DT // m por passo (35 m/s)
 const HELI_ORBITA = 55
 const HELI_MUNICAO = 16
 const HELI_CARGAS = 2
-const RESGATE_VEL = 4
+const RESGATE_VEL = 40 * DT
 const RESGATE_LUGARES = 12
-const RESGATE_ESPERA = 60
+const RESGATE_ESPERA_S = 6
 
 function recarga(m: Mundo, j: number, k: string, s: number): boolean {
   const jog = m.jogadores[j]
@@ -39,7 +39,7 @@ export function pedirBombardeio(m: Mundo, j: number, ax: number, ay: number, bx:
   if (l < 10) return false
   if (l > BOMBA_COMP_MAX) { bx = ax + (dx / l) * BOMBA_COMP_MAX; by = ay + (dy / l) * BOMBA_COMP_MAX }
   if (!recarga(m, j, 'bombardeio', RECARGA.bombardeio)) return false
-  m.bombardeios.push({ ax, ay, bx, by, t: m.passo + 30, dono: j, impactos: 0 })
+  m.bombardeios.push({ ax, ay, bx, by, t: m.passo + m.emPassos(3), dono: j, impactos: 0 })
   return true
 }
 
@@ -48,6 +48,23 @@ export function pedirHelicoptero(m: Mundo, j: number, x: number, y: number): boo
   if (!recarga(m, j, 'helicoptero', RECARGA.helicoptero)) return false
   const [sx, sy] = borda(m, x, y)
   m.aeronaves.push({ id: m.novoId(), tipo: 'heli', dono: j, x: sx, y: sy, z: 60, ang: 0, alvoX: x, alvoY: y, predio: -1, fase: 0, t: 0, municao: HELI_MUNICAO, cargas: HELI_CARGAS, embarcados: 0 })
+  return true
+}
+
+/** drone: primeiro toque lanca (sai da zona do jogador ou da borda); os proximos so mudam o destino */
+export function pedirDrone(m: Mundo, j: number, x: number, y: number): boolean {
+  if (!exercito(m, j)) return false
+  const meu = m.aeronaves.find((a) => a.tipo === 'drone' && a.dono === j)
+  if (meu) { meu.alvoX = x; meu.alvoY = y; return true }
+  const jog = m.jogadores[j]
+  if (jog.dinheiro < DRONE.custo) { m.msg(j, 'Orcamento insuficiente (' + DRONE.custo + ')'); return false }
+  if (!recarga(m, j, 'drone', RECARGA.drone)) return false
+  jog.dinheiro -= DRONE.custo
+  const z = m.zonas.find((zz) => zz.dono === j)
+  let sx: number, sy: number
+  if (z) { sx = 0; sy = 0; for (let k = 0; k < z.pts.length; k += 2) { sx += z.pts[k]; sy += z.pts[k + 1] } sx /= z.pts.length / 2; sy /= z.pts.length / 2 }
+  else [sx, sy] = borda(m, x, y)
+  m.aeronaves.push({ id: m.novoId(), tipo: 'drone', dono: j, x: sx, y: sy, z: DRONE.altura, ang: 0, alvoX: x, alvoY: y, predio: -1, fase: 0, t: 0, municao: 0, cargas: 0, embarcados: 0 })
   return true
 }
 
@@ -100,6 +117,13 @@ export function passoApoio(m: Mundo): void {
   if (!m.aeronaves.length) return
   const fica: Aeronave[] = []
   for (const a of m.aeronaves) {
+    if (a.tipo === 'drone') {
+      // voa ate o destino e paira girando; bateria acaba e ele some
+      if (voar(a, a.alvoX, a.alvoY, DRONE.vel * DT)) a.ang += 0.6
+      if (++a.t < m.emPassos(DRONE.duracao)) fica.push(a)
+      else m.msg(a.dono, 'Bateria do drone acabou')
+      continue
+    }
     if (a.tipo === 'heli') {
       if (a.fase === 0 || a.fase === 4) {
         const ox = a.alvoX + HELI_ORBITA * cosseno(a.ang), oy = a.alvoY + HELI_ORBITA * seno(a.ang)
@@ -107,7 +131,7 @@ export function passoApoio(m: Mundo): void {
       } else if (a.fase === 1) {
         a.ang += HELI_VEL / HELI_ORBITA
         a.x = a.alvoX + HELI_ORBITA * cosseno(a.ang); a.y = a.alvoY + HELI_ORBITA * seno(a.ang)
-        if (++a.t % 12 === 0) {
+        if (++a.t % m.emPassos(1.2) === 0) {
           const [tx, ty, n] = blocoMaisDenso(m, a.x, a.y, 90)
           if (n >= 2) {
             a.municao--
@@ -115,12 +139,12 @@ export function passoApoio(m: Mundo): void {
             explosao(m, tx, ty, 6, 400, a.dono, 0)
           }
         }
-        if (a.municao <= 0 || a.t > 900) { a.fase = 2; a.cargas-- }
+        if (a.municao <= 0 || a.t > m.emPassos(90)) { a.fase = 2; a.cargas-- }
       } else if (a.fase === 2) {
         const [bx, by] = borda(m, a.x, a.y)
         if (voar(a, bx, by, HELI_VEL * 1.3)) { a.fase = 3; a.t = 0 }
       } else if (a.fase === 3) {
-        if (++a.t > 120) { if (a.cargas > 0) { a.fase = 4; a.municao = HELI_MUNICAO } else continue }
+        if (++a.t > m.emPassos(12)) { if (a.cargas > 0) { a.fase = 4; a.municao = HELI_MUNICAO } else continue }
       }
       fica.push(a)
     } else {
@@ -137,7 +161,7 @@ export function passoApoio(m: Mundo): void {
           if (e.tipo[i] === T_CIVIL) { m.resgatados++; m.nCivis--; e.remover(i); a.embarcados++ }
           else if (e.tipo[i] === T_SOLDADO) { m.tirarDaGuarnicao(i); m.nSoldados--; e.remover(i); a.embarcados++ }
         }
-        if (++a.t > RESGATE_ESPERA || a.embarcados >= RESGATE_LUGARES) a.fase = 2
+        if (++a.t > m.emPassos(RESGATE_ESPERA_S) || a.embarcados >= RESGATE_LUGARES) a.fase = 2
       } else {
         const [bx, by] = borda(m, a.x, a.y)
         if (voar(a, bx, by, RESGATE_VEL)) continue

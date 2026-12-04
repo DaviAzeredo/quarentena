@@ -23,6 +23,9 @@ export class Grade {
   readonly seg: Int32Array // celula de muro/portao -> segmento
   readonly corrX: Int8Array // seta de corredor (direcao * 100)
   readonly corrY: Int8Array
+  /** celula de ponte -> indice da ponte em mapa.pontes (-1); ponte caida volta a ser agua */
+  readonly ponte: Int16Array
+  nPontes = 0
   readonly predios: PredioInfo[] = []
   versao = 0
 
@@ -39,6 +42,7 @@ export class Grade {
     this.seg = new Int32Array(n).fill(-1)
     this.corrX = new Int8Array(n)
     this.corrY = new Int8Array(n)
+    this.ponte = new Int16Array(n).fill(-1)
     this.rasterizar()
   }
 
@@ -90,7 +94,8 @@ export class Grade {
     }
     for (const p of m.agua) this.poligono(p, agua)
     for (const l of m.rios) this.linha(l.pts, l.largura, agua)
-    for (const l of m.pontes) this.linha(l.pts, l.largura, (c) => { if (this.tipo[c] === G_AGUA) this.tipo[c] = G_LIVRE })
+    m.pontes.forEach((l, k) => this.linha(l.pts, l.largura, (c) => { if (this.tipo[c] === G_AGUA) { this.tipo[c] = G_LIVRE; this.ponte[c] = k } }))
+    this.nPontes = m.pontes.length
 
     m.predios.forEach((p, id) => {
       const pts = Float64Array.from(p.pts)

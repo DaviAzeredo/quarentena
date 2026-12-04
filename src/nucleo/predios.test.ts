@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MapaCompacto } from './mapa.ts'
 import { Simulacao } from './sim.ts'
 import { FASE_COMBATE, TIME_EXERCITO } from './mundo.ts'
-import { C_PANICO, DEGRAUS, T_CIVIL, T_ZUMBI, VEL } from './constantes.ts'
+import { C_PANICO, DEGRAUS, PASSOS_POR_S, T_CIVIL, T_ZUMBI, VEL } from './constantes.ts'
 import { entrarPredio, interiorDe, posicionarNoNivel } from './predios.ts'
 
 /** um predio de 18 x 18 m e 10 andares (teto = nivel 10) no meio de um mapa vazio */
@@ -43,7 +43,8 @@ describe('predio com andares reais', () => {
       s.passoMundo()
       const k = m.e.degrau[i], f = m.e.andar[i]
       if (inicio < 0 && k > 0) inicio = t
-      if (k > 0 && f === ultimoAndar && k - ultimoDegrau > 1) pulou = true // nunca pula degrau
+      // passo de 0,4 s: no maximo ceil(5 * 0,4) = 2 degraus por passo, sempre para cima
+      if (k > 0 && f === ultimoAndar && (k - ultimoDegrau > 2 || k < ultimoDegrau)) pulou = true
       if (f < ultimoAndar) pulou = true
       ultimoDegrau = k; ultimoAndar = f
       if (f === 10 && k === 0) fim = t
@@ -51,7 +52,7 @@ describe('predio com andares reais', () => {
     expect(pulou).toBe(false)
     expect(fim).toBeGreaterThan(0)
     // 10 andares x 18 degraus / 5 degraus/s = 36 s = 360 passos, mais 1 passo por patamar
-    const esperado = (10 * DEGRAUS) / VEL.degrausCivil * 10
+    const esperado = ((10 * DEGRAUS) / VEL.degrausCivil) * PASSOS_POR_S
     expect(fim - inicio).toBeGreaterThanOrEqual(esperado - 1)
     expect(fim - inicio).toBeLessThanOrEqual(esperado + 10 + 1)
   })
@@ -71,7 +72,12 @@ describe('predio com andares reais', () => {
       if (m.e.tipo[civ] === T_ZUMBI) { andarQuandoPegou = m.e.andar[z]; break }
     }
     expect(andarQuandoPegou).toBe(10)
-    for (let f = 0; f < 10; f++) for (let k = 1; k <= DEGRAUS; k++) expect(visitados.has(f * 100 + k)).toBe(true)
+    // passou por todos os andares, de baixo para cima, e por degraus de cada lance
+    for (let f = 0; f < 10; f++) {
+      let degraus = 0
+      for (let k = 1; k <= DEGRAUS; k++) if (visitados.has(f * 100 + k)) degraus++
+      expect(degraus).toBeGreaterThanOrEqual(DEGRAUS / 3)
+    }
   })
 
   it('barricada no patamar segura a horda ate o HP zerar', () => {
@@ -109,14 +115,16 @@ describe('predio com andares reais', () => {
 
   it('tropa da guarnicao sobe ao vivo e so atira depois de chegar', () => {
     const s = novaSim(), m = s.m
+    s.aplicar({ j: 0, k: 'barricada', a: [0, -1] }) // porta barricada: zumbi nao sobe atras dele
     s.aplicar({ j: 0, k: 'guarnicao', a: [0, 1, 10] }) // atirador no teto, em combate
     const gu = m.guarnicoes[0]
     const sold = gu.soldados[0]
     expect(m.e.andar[sold]).toBe(0)
     // zumbis de alvo na rua
-    for (let k = 0; k < 20; k++) m.criarZumbi(160 + k, 60, -1)
+    // alvos parados (atordoados): o teste e sobre quando o atirador comeca a atirar
+    for (let k = 0; k < 20; k++) { const z = m.criarZumbi(160 + k, 60, -1); m.e.timer[z] = 30000 }
     let tiroAntes = false
-    for (let t = 0; t < 900; t++) {
+    for (let t = 0; t < 300; t++) {
       const antes = m.eventos.length
       s.passoMundo()
       const chegou = m.e.andar[sold] === 10 && m.e.estado[sold] === 1

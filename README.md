@@ -33,15 +33,22 @@ npm run build      # dist/ estatico (base relativa, serve em subpasta do github.
 
 ### Exército
 
+- **Dinheiro:** renda de $45/s mais $2 por zumbi abatido.
+
 1. **Preparação, com o tempo parado:**
-   - **Zona segura:** você toca os cantos e o muro sobe sozinho.
+   - **Zona segura:** você toca os cantos e a zona se molda às ruas. Prédio com metade ou mais dentro entra inteiro, o muro sobe na calçada e as portas que atravessam a fronteira são lacradas. Os muros brilham com uma aura azul.
+   - **Esquadrões de infantaria (8 soldados, móveis):** desembarcam onde você tocar e andam pela rua. Toque num esquadrão para ver as informações e mandá-lo mover. Sozinhos, eles:
+     - recuam para perto de amigos quando a horda é muito maior;
+     - sobem 2–3 andares num prédio próximo (vantagem de altura) e descem quando a área acalma;
+     - flanqueiam quando outro esquadrão já está no mesmo grupo;
+     - dão um passo para trás quando um zumbi encosta.
    - **Portão:** só deixa passar civil.
-   - **Guarnições:** Infantaria, Atirador, Morteiro e Metralhadora. Ficam no andar que você escolher e atiram mais longe quanto mais alto estiverem.
-   - **Barricadas:** na porta e nos patamares da escada.
+   - **Guarnições fixas:** Atirador, Morteiro e Metralhadora. Ficam no andar escolhido e atiram mais longe quanto mais alto estiverem. A lotação depende do tamanho do prédio (8 a 160 soldados).
+   - **Barricadas:** na porta e nos patamares da escada. O HP aparece no painel e na altura do bloco laranja. Barricada inteira não se compra de novo; danificada, você paga só o conserto.
    - **Corredores:** setas que guiam civis em pânico.
    - **Pontos de contenção:** dois anéis. O externo atrai civis e o interno os segura.
 2. **Combate:**
-   - **Apoio:** bombardeio em linha (mata civis também), helicóptero de ataque e resgate no teto.
+   - **Apoio:** bombardeio em linha (mata civis também), helicóptero de ataque, resgate no teto e drone. O drone tem deslocamento livre e varredura de 45 m que revela estaladores escondidos.
    - **Munição:** tropa num prédio dentro de zona tem munição infinita. Fora da zona, os pentes acabam.
    - **Reforço:** guarnição nova desembarca na porta e sobe a escada antes de atirar.
 
@@ -52,9 +59,9 @@ npm run build      # dist/ estatico (base relativa, serve em subpasta do github.
   - **Marca de horda:** atrai zumbis sem alvo.
   - **Grito:** puxa os zumbis de 60 m para um ponto.
   - **Mutações:**
-    - Brutamonte: quebra muro 5× mais rápido.
     - Corredor: rápido.
-    - Uivador: espalha o pânico.
+    - Baiacu: muita vida e ataque; arromba muro e barricada.
+    - Estalador: se esconde num prédio e embosca quem passa na porta. Fica invisível para o exército até um soldado chegar a 20 m ou um drone passar por cima. A horda da IA também arma emboscadas.
   - **Novo foco:** infecta um civil isolado.
 
 ### Fim
@@ -75,6 +82,17 @@ Há dois transportes:
 
 - **"Abas deste aparelho":** usa BroadcastChannel. Serve para testar.
 - **"Internet":** usa WebRTC via PeerJS. O broker público `0.peerjs.com` só faz o aperto de mão. Nenhum dado do jogador é enviado, só o código aleatório da sala.
+
+## Visual
+
+- **Sol:** fixo, de fim de tarde, vindo de sudoeste. A sombra projetada dos prédios no chão e a luz das fachadas usam o mesmo vetor.
+- **Prédios:** fachadas em 8 tons de cidade costeira, janelas por andar (algumas acesas), térreo escuro, oclusão no pé do prédio e lajes com casa de máquinas.
+- **Chão e água:** asfalto com faixa nas avenidas, calçada, praia e parques do OSM, e árvores nos parques e ao longo das avenidas. A água fica mais escura com a profundidade (distância até a terra) e tem espuma na beira.
+- **Céu:** em gradiente, com neblina atmosférica.
+
+## Ritmo
+
+Cada passo do mundo vale 0,4 s de jogo. O 1× de agora é o 4× da primeira versão, sem custar quatro passos por tick. Recargas e durações são contadas em segundos de jogo.
 
 ## Arquitetura
 
@@ -101,6 +119,24 @@ npm run pureza      # nucleo sem DOM/three/relogio/aleatorio/transcendental: 0 v
 npm run prova       # mesma semente -> mesma assinatura; outra semente -> outra
 npm run perf -- 100000 [mapa.json] [fracaoZumbi]
 ```
+
+### Rodada de otimização (2026-12-04)
+
+- **Hash espacial com listas encadeadas:** o custo agora é O(entidades). A versão anterior varria as ~600 mil células do mapa duas vezes por passo.
+- **Campo de alvo mascarado:** só se espalha perto de zumbi.
+- **Civil calmo:** olha em volta a cada 1,6 s e fica mais tempo parado.
+- **Quadros:** os buffers vão e voltam entre o worker e a tela, sem gerar lixo de memória.
+
+Comparação lado a lado, mesmo momento e mesma máquina, com 100k entidades:
+
+| Mapa | Antes | Agora |
+| --- | --- | --- |
+| Copacabana | 30,6 ms | 23,3 ms |
+| Fundão | 42,2 ms | 32,2 ms |
+
+A máquina estava sob mais carga do que nas medições da tabela abaixo, por isso os números absolutos não batem com ela.
+
+`node ferramentas/medirNavegador.mjs URL` mede o worker dentro de um Edge sem janela, por CDP. No painel do app o tempo é estrangulado.
 
 ### Desempenho medido
 

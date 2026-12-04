@@ -40,6 +40,8 @@ for (const cid of CIDADES) {
   const rios: LinhaMapa[] = []
   const aguaPol: number[][] = []
   const litoral: number[][] = []
+  const verde: number[][] = []
+  const areia: number[][] = []
   let areaUtil = 0
 
   for (const el of dados.elements) {
@@ -89,6 +91,10 @@ for (const cid of CIDADES) {
     } else if (t.waterway && el.geometry) {
       const w = t.waterway === 'river' ? 25 : t.waterway === 'canal' ? 14 : 4
       rios.push({ pts: plano(el.geometry), largura: parseFloat(t.width ?? '') || w })
+    } else if (t.leisure || ['grass', 'recreation_ground', 'forest', 'meadow'].includes(t.landuse) || ['wood', 'scrub', 'grassland'].includes(t.natural)) {
+      for (const g of aneis) { const pts = plano(g); if (pts.length >= 6) verde.push(pts) }
+    } else if (t.natural === 'beach' || t.natural === 'sand') {
+      for (const g of aneis) { const pts = plano(g); if (pts.length >= 6) areia.push(pts) }
     } else if (t.natural === 'coastline' && el.geometry) {
       litoral.push(plano(el.geometry))
     }
@@ -96,23 +102,97 @@ for (const cid of CIDADES) {
 
   // ---------- agua raster ----------
   const W = Math.ceil(largura / CEL), H = Math.ceil(altura / CEL)
+  const agua = rasterAgua(CEL, 0, 0, W, H, litoral, aguaPol)
+  // rios ficam vetoriais (o jogo rasteriza com largura); RLE
+  const rleAgua = rle(agua)
+  // predio dentro de predio (contorno duplicado, parte de shopping, relacao + way): o maior fica,
+  // quem ja esta >= 30% coberto por um maior sai. Grade de ocupacao de 1,5 m.
+  const OC = 1.5, ow = Math.ceil(largura / OC), oh = Math.ceil(altura / OC)
+  const ocupado = new Uint8Array(ow * oh)
+  const ordem = predios.map((p, k) => [areaPoligono(p.pts), k] as [number, number]).sort((a, b) => b[0] - a[0] || a[1] - b[1])
+  const manter = new Uint8Array(predios.length)
+  let sobrepostos = 0
+  for (const [, k] of ordem) {
+    const p = predios[k]
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (let q = 0; q < p.pts.length; q += 2) { x0 = Math.min(x0, p.pts[q]); x1 = Math.max(x1, p.pts[q]); y0 = Math.min(y0, p.pts[q + 1]); y1 = Math.max(y1, p.pts[q + 1]) }
+    const cels: number[] = []
+    for (let cy = Math.max(0, Math.floor(y0 / OC)); cy <= Math.min(oh - 1, Math.floor(y1 / OC)); cy++)
+      for (let cx = Math.max(0, Math.floor(x0 / OC)); cx <= Math.min(ow - 1, Math.floor(x1 / OC)); cx++)
+        if (pontoNoPoligono((cx + 0.5) * OC, (cy + 0.5) * OC, p.pts)) cels.push(cy * ow + cx)
+    let ja = 0
+    for (const c of cels) ja += ocupado[c]
+    if (cels.length && ja >= cels.length * 0.3) { sobrepostos++; continue }
+    for (const c of cels) ocupado[c] = 1
+    manter[k] = 1
+  }
+  // predio dentro d'agua (pier, erro de dado) sai
+  const prediosOk = predios.filter((p, k) => {
+    if (!manter[k]) return false
+    let cx = 0, cy = 0
+    for (let k = 0; k < p.pts.length; k += 2) { cx += p.pts[k]; cy += p.pts[k + 1] }
+    cx /= p.pts.length / 2; cy /= p.pts.length / 2
+    const c = Math.min(H - 1, Math.floor(cy / CEL)) * W + Math.min(W - 1, Math.floor(cx / CEL))
+    return !agua[c]
+  })
+  // focos: tres ruas residenciais bem separadas, escolha deterministica
+  const cand = ruas.filter((r) => r.tipo === 0 && r.largura >= 6).map((r) => [r.pts[0], r.pts[1]]).filter(([x, y]) => dentro(x, y, -60))
+  cand.sort((a, b) => (mistura(Math.round(a[0] * 7 + a[1])) - mistura(Math.round(b[0] * 7 + b[1]))))
+  const focos: number[] = []
+  for (const [x, y] of cand) {
+    const c = Math.min(H - 1, Math.floor(y / CEL)) * W + Math.min(W - 1, Math.floor(x / CEL))
+    if (agua[c]) continue
+    let longe = true
+    for (let k = 0; k < focos.length; k += 2) if (Math.hypot(focos[k] - x, focos[k + 1] - y) < Math.min(largura, altura) * 0.35) longe = false
+    if (longe) focos.push(x, y)
+    if (focos.length >= 6) break
+  }
+
+  const mapa: MapaCompacto = {
+    versao: 1, nome: cid.nome, largura, altura, predios: prediosOk, ruas, agua: [], rios, pontes,
+    aguaRaster: { cel: CEL, w: W, h: H, rle: rleAgua },
+    verde, areia,
+    populacaoSugerida: Math.min(100000, Math.round(areaUtil / 35)),
+    focos,
+    atribuicao: 'Mapa: © OpenStreetMap contributors (ODbL)',
+  }
+  // ---------- cidade em volta (so desenho) ----------
+  const arqC = `fontes/osm-bruto/${cid.id}-contexto.json`
+  if (cid.contexto && existsSync(arqC)) mapa.contexto = contexto(cid.contexto, JSON.parse(readFileSync(arqC, 'utf8')).elements as El[], P, largura, altura, kx, ky, Wl, S)
+  mkdirSync('public/mapas', { recursive: true })
+  const txt = JSON.stringify(mapa, (_, v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v))
+  writeFileSync(`public/mapas/${cid.id}.json`, txt)
+  let nAgua = 0
+  for (const v of agua) nAgua += v
+  if (mapa.contexto) console.log('  contexto', mapa.contexto.predios.length, 'predios', mapa.contexto.ruas.length, 'avenidas', `${Math.round(mapa.contexto.x1 - mapa.contexto.x0)}x${Math.round(mapa.contexto.y1 - mapa.contexto.y0)} m`)
+  console.log(cid.id, `${largura}x${altura} m`, 'predios', prediosOk.length, 'sobrepostos fora', sobrepostos, 'ruas', ruas.length, 'pontes', pontes.length, 'agua', ((100 * nAgua) / (W * H)).toFixed(1) + '%', 'verde', verde.length, 'areia', areia.length, 'pop', mapa.populacaoSugerida, (txt.length / 1024).toFixed(0) + ' KB')
+}
+const indice = CIDADES.filter((c) => existsSync(`public/mapas/${c.id}.json`)).map((c) => {
+  const m = JSON.parse(readFileSync(`public/mapas/${c.id}.json`, 'utf8'))
+  return { id: c.id, nome: c.nome, populacao: m.populacaoSugerida }
+})
+writeFileSync('public/mapas/indice.json', JSON.stringify(indice, null, 1))
+
+/**
+ * Agua em raster de `cel` m a partir de (x0, y0): litoral classificado por regiao (OSM: terra a
+ * esquerda, agua a direita) e poligonos de agua (com teste de caixa: a Lagoa nao varre o mapa todo).
+ */
+function rasterAgua(cel: number, x0: number, y0: number, W: number, H: number, litoral: number[][], aguaPol: number[][]): Uint8Array {
   const agua = new Uint8Array(W * H)
-  const centro = (c: number): [number, number] => [((c % W) + 0.5) * CEL, (Math.floor(c / W) + 0.5) * CEL]
+  const centro = (c: number): [number, number] => [x0 + ((c % W) + 0.5) * cel, y0 + (Math.floor(c / W) + 0.5) * cel]
   if (litoral.length) {
-    // 1) barreira = celulas cortadas pelo litoral
     const bar = new Uint8Array(W * H)
     const segs: number[][] = []
     for (const l of litoral) for (let k = 0; k + 3 < l.length; k += 2) {
       const ax = l[k], ay = l[k + 1], bx = l[k + 2], by = l[k + 3]
       segs.push([ax, ay, bx, by])
-      const passos = Math.ceil(Math.hypot(bx - ax, by - ay) / (CEL / 3)) + 1
+      const passos = Math.ceil(Math.hypot(bx - ax, by - ay) / (cel / 3)) + 1
       for (let s = 0; s <= passos; s++) {
         const x = ax + ((bx - ax) * s) / passos, y = ay + ((by - ay) * s) / passos
-        const cx = Math.floor(x / CEL), cy = Math.floor(y / CEL)
+        const cx = Math.floor((x - x0) / cel), cy = Math.floor((y - y0) / cel)
         if (cx >= 0 && cy >= 0 && cx < W && cy < H) bar[cy * W + cx] = 1
       }
     }
-    // 2) regioes (4-conexas) e voto pelo lado do segmento mais proximo
     const reg = new Int32Array(W * H).fill(-1)
     const fila = new Int32Array(W * H)
     let nr = 0
@@ -149,50 +229,71 @@ for (const cid of CIDADES) {
     for (let c = 0; c < W * H; c++) if (!bar[c] && reg[c] >= 0 && ehAgua[reg[c]]) agua[c] = 1
   }
   for (const p of aguaPol) {
-    for (let c = 0; c < W * H; c++) { const [x, y] = centro(c); if (!agua[c] && pontoNoPoligono(x, y, p)) agua[c] = 1 }
+    let px0 = Infinity, py0 = Infinity, px1 = -Infinity, py1 = -Infinity
+    for (let k = 0; k < p.length; k += 2) { px0 = Math.min(px0, p[k]); px1 = Math.max(px1, p[k]); py0 = Math.min(py0, p[k + 1]); py1 = Math.max(py1, p[k + 1]) }
+    const cx0 = Math.max(0, Math.floor((px0 - x0) / cel)), cx1 = Math.min(W - 1, Math.floor((px1 - x0) / cel))
+    const cy0 = Math.max(0, Math.floor((py0 - y0) / cel)), cy1 = Math.min(H - 1, Math.floor((py1 - y0) / cel))
+    for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) {
+      const c = cy * W + cx
+      if (agua[c]) continue
+      const [x, y] = centro(c)
+      if (pontoNoPoligono(x, y, p)) agua[c] = 1
+    }
   }
-  // rios ficam vetoriais (o jogo rasteriza com largura); RLE
-  const rle: number[] = []
-  let atual = 0, run = 0
-  for (let c = 0; c < W * H; c++) { if (agua[c] === atual) run++; else { rle.push(run); atual = agua[c]; run = 1 } }
-  rle.push(run)
-  // predio dentro d'agua (pier, erro de dado) sai
-  const prediosOk = predios.filter((p) => {
-    let cx = 0, cy = 0
-    for (let k = 0; k < p.pts.length; k += 2) { cx += p.pts[k]; cy += p.pts[k + 1] }
-    cx /= p.pts.length / 2; cy /= p.pts.length / 2
-    const c = Math.min(H - 1, Math.floor(cy / CEL)) * W + Math.min(W - 1, Math.floor(cx / CEL))
-    return !agua[c]
-  })
-  // focos: tres ruas residenciais bem separadas, escolha deterministica
-  const cand = ruas.filter((r) => r.tipo === 0 && r.largura >= 6).map((r) => [r.pts[0], r.pts[1]]).filter(([x, y]) => dentro(x, y, -60))
-  cand.sort((a, b) => (mistura(Math.round(a[0] * 7 + a[1])) - mistura(Math.round(b[0] * 7 + b[1]))))
-  const focos: number[] = []
-  for (const [x, y] of cand) {
-    const c = Math.min(H - 1, Math.floor(y / CEL)) * W + Math.min(W - 1, Math.floor(x / CEL))
-    if (agua[c]) continue
-    let longe = true
-    for (let k = 0; k < focos.length; k += 2) if (Math.hypot(focos[k] - x, focos[k + 1] - y) < Math.min(largura, altura) * 0.35) longe = false
-    if (longe) focos.push(x, y)
-    if (focos.length >= 6) break
-  }
-
-  const mapa: MapaCompacto = {
-    versao: 1, nome: cid.nome, largura, altura, predios: prediosOk, ruas, agua: [], rios, pontes,
-    aguaRaster: { cel: CEL, w: W, h: H, rle },
-    populacaoSugerida: Math.min(100000, Math.round(areaUtil / 35)),
-    focos,
-    atribuicao: 'Mapa: © OpenStreetMap contributors (ODbL)',
-  }
-  mkdirSync('public/mapas', { recursive: true })
-  const txt = JSON.stringify(mapa, (_, v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v))
-  writeFileSync(`public/mapas/${cid.id}.json`, txt)
-  let nAgua = 0
-  for (const v of agua) nAgua += v
-  console.log(cid.id, `${largura}x${altura} m`, 'predios', prediosOk.length, 'ruas', ruas.length, 'pontes', pontes.length, 'agua', ((100 * nAgua) / (W * H)).toFixed(1) + '%', 'pop', mapa.populacaoSugerida, (txt.length / 1024).toFixed(0) + ' KB')
+  return agua
 }
-const indice = CIDADES.filter((c) => existsSync(`public/mapas/${c.id}.json`)).map((c) => {
-  const m = JSON.parse(readFileSync(`public/mapas/${c.id}.json`, 'utf8'))
-  return { id: c.id, nome: c.nome, populacao: m.populacaoSugerida }
-})
-writeFileSync('public/mapas/indice.json', JSON.stringify(indice, null, 1))
+
+function rle(v: Uint8Array): number[] {
+  const out: number[] = []
+  let atual = 0, run = 0
+  for (let c = 0; c < v.length; c++) { if (v[c] === atual) run++; else { out.push(run); atual = v[c]; run = 1 } }
+  out.push(run)
+  return out
+}
+
+/** cidade em volta da area jogavel: predios simplificados (ate 8 cantos), agua a 15 m e avenidas */
+function contexto(bb: number[], els: El[], P: (g: Geo) => [number, number], largura: number, altura: number, kx: number, ky: number, Wl: number, S: number): NonNullable<MapaCompacto['contexto']> {
+  const [cs, cw, cn, ce] = bb
+  const x0 = Math.round((cw - Wl) * kx), y0 = Math.round((cs - S) * ky), x1 = Math.round((ce - Wl) * kx), y1 = Math.round((cn - S) * ky)
+  const plano = (gs: Geo[]) => gs.flatMap(P)
+  const predios: PredioMapa[] = [], ruas: RuaMapa[] = [], litoral: number[][] = [], aguaPol: number[][] = [], verde: number[][] = []
+  const naArea = (x: number, y: number) => x >= -2 && y >= -2 && x <= largura + 2 && y <= altura + 2
+  for (const el of els) {
+    const t = el.tags ?? {}
+    const aneis: Geo[][] = el.type === 'way' ? (el.geometry ? [el.geometry] : []) : (el.members ?? []).filter((m) => m.role === 'outer' && m.geometry).map((m) => m.geometry!)
+    if (t.building) {
+      for (const g of aneis) {
+        let pts = plano(g)
+        if (pts.length >= 4 && pts[0] === pts[pts.length - 2] && pts[1] === pts[pts.length - 1]) pts = pts.slice(0, -2)
+        if (pts.length < 6) continue
+        let cx = 0, cy = 0
+        for (let k = 0; k < pts.length; k += 2) { cx += pts[k]; cy += pts[k + 1] }
+        cx /= pts.length / 2; cy /= pts.length / 2
+        if (naArea(cx, cy) || cx < x0 || cy < y0 || cx > x1 || cy > y1) continue
+        const area = areaPoligono(pts)
+        if (area < 60) continue
+        // ate 8 cantos: de longe ninguem conta quina
+        const n = pts.length / 2
+        if (n > 8) { const passo = n / 8, q: number[] = []; for (let k = 0; k < 8; k++) { const i = Math.floor(k * passo); q.push(pts[i * 2], pts[i * 2 + 1]) } pts = q }
+        let andares = 0
+        const lv = parseFloat(t['building:levels'] ?? ''), h = parseFloat(t.height ?? '')
+        if (Number.isFinite(lv) && lv > 0) andares = Math.round(lv)
+        else if (Number.isFinite(h) && h > 0) andares = Math.max(1, Math.round(h / 3))
+        else { const r = (mistura(el.id) % 1000) / 1000; andares = area < 150 ? 2 + Math.floor(r * 3) : area < 400 ? 3 + Math.floor(r * 6) : 5 + Math.floor(r * 8) }
+        predios.push({ pts: pts.map((v) => Math.round(v)), andares: Math.min(45, andares) })
+      }
+    } else if (t.highway && el.geometry) {
+      const l = LARG[t.highway]
+      if (!l) continue
+      const pts = plano(el.geometry)
+      const q: number[] = []
+      for (let k = 0; k < pts.length; k += 2) if (k === 0 || k === pts.length - 2 || k % 6 === 0) q.push(Math.round(pts[k]), Math.round(pts[k + 1]))
+      ruas.push({ pts: q, largura: l[0], tipo: l[1] })
+    } else if (t.natural === 'coastline' && el.geometry) litoral.push(plano(el.geometry))
+    else if (t.natural === 'water') for (const g of aneis) { const pts = plano(g); if (pts.length >= 6) aguaPol.push(pts) }
+    else if (t.natural === 'wood' || t.leisure === 'park') for (const g of aneis) { const pts = plano(g); if (pts.length >= 6 && areaPoligono(pts) > 4000) verde.push(pts.map((v) => Math.round(v))) }
+  }
+  const CC = 15, w = Math.ceil((x1 - x0) / CC), h = Math.ceil((y1 - y0) / CC)
+  const agua = rasterAgua(CC, x0, y0, w, h, litoral, aguaPol)
+  return { x0, y0, x1, y1, predios, ruas, verde, agua: { cel: CC, w, h, rle: rle(agua) } }
+}

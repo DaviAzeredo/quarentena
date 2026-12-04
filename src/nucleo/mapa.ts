@@ -18,9 +18,13 @@ export interface MapaCompacto {
   rios: LinhaMapa[]
   pontes: LinhaMapa[]
   aguaRaster?: AguaRaster
+  verde?: number[][] // parques, praca, mata (so visual)
+  areia?: number[][] // praia (so visual)
   populacaoSugerida: number
   focos: number[] // x,y,x,y...
   atribuicao?: string
+  /** cidade em volta da area jogavel, so desenhada (cinza): mesmo sistema de coordenadas, pode ser negativo */
+  contexto?: { x0: number; y0: number; x1: number; y1: number; predios: PredioMapa[]; ruas: RuaMapa[]; verde: number[][]; agua: AguaRaster }
 }
 
 /** Cidade procedural: quadras irregulares, centro alto, rio sinuoso com tres pontes. */
@@ -29,6 +33,7 @@ export function gerarCidade(semente: number, largura = 1200, altura = 1000): Map
   const predios: PredioMapa[] = []
   const ruas: RuaMapa[] = []
   const pontes: LinhaMapa[] = []
+  const verde: number[][] = []
 
   // ruas verticais e horizontais com espacamento irregular
   const xs: number[] = []; const lx: number[] = []
@@ -74,7 +79,7 @@ export function gerarCidade(semente: number, largura = 1200, altura = 1000): Map
     const x0 = bx[i] + bxl[i] / 2 + 4, x1 = bx[i + 1] - bxl[i + 1] / 2 - 4
     const y0 = by[j] + byl[j] / 2 + 4, y1 = by[j + 1] - byl[j + 1] / 2 - 4
     if (x1 - x0 < 14 || y1 - y0 < 14) continue
-    if (r.f() < 0.06) continue // praca
+    if (r.f() < 0.07) { verde.push([x0, y0, x1, y0, x1, y1, x0, y1]); continue } // praca
     const fileiras = y1 - y0 > 60 ? 2 : 1
     for (let f = 0; f < fileiras; f++) {
       const fy0 = y0 + (f * (y1 - y0)) / fileiras + (f > 0 ? 2 : 0)
@@ -105,5 +110,10 @@ export function gerarCidade(semente: number, largura = 1200, altura = 1000): Map
     const rx = xs[(1 + k * 3) % xs.length] ?? largura * 0.2
     focos.push(rx, ysValidos.length ? ysValidos[(k * 2 + 1) % ysValidos.length] : altura * 0.2)
   }
-  return { versao: 1, nome: 'Cidade procedural', largura, altura, predios, ruas, agua: [], rios: [{ pts: rioPts, largura: rioLarg }], pontes, populacaoSugerida: 30000, focos }
+  // margens do rio arborizadas
+  const margem: number[] = []
+  for (let k = 0; k < rioPts.length; k += 2) margem.push(rioPts[k], rioPts[k + 1] + rioLarg / 2 + 9)
+  for (let k = rioPts.length - 2; k >= 0; k -= 2) margem.push(rioPts[k], rioPts[k + 1] + rioLarg / 2 + 1)
+  verde.push(margem)
+  return { versao: 1, nome: 'Cidade procedural', largura, altura, predios, ruas, agua: [], rios: [{ pts: rioPts, largura: rioLarg }], pontes, populacaoSugerida: 30000, focos, verde }
 }

@@ -1,8 +1,9 @@
-import { CEL, G_INFANTARIA, G_ATIRADOR, G_METRALHADORA, G_MORTEIRO, G_MURO, G_PORTAO, GUARNICOES, T_CIVIL, T_ZUMBI } from './constantes.ts'
+import { A_HOLOFOTE, CEL, G_INFANTARIA, G_ATIRADOR, G_METRALHADORA, G_MORTEIRO, G_MURO, G_PORTAO, GUARNICOES, T_CIVIL, T_ZUMBI } from './constantes.ts'
 import { pontoNoPoligono } from './geom.ts'
 import { TIME_EXERCITO, type Mundo } from './mundo.ts'
-import { criarBarricada, criarGuarnicao, criarPortao, criarZona } from './estruturas.ts'
+import { criarBarricada, criarGuarnicao, criarZona } from './estruturas.ts'
 import { pedirBombardeio, pedirHelicoptero, pedirResgate } from './apoio.ts'
+import { criarArmadilha, iluminado, luzDoDia, sinalizador } from './armadilhas.ts'
 
 /**
  * Defesa da IA: script deterministico. Roda dentro da simulacao, entao vale igual
@@ -48,8 +49,9 @@ export function iaDefesaPreparar(m: Mundo): void {
     const [cx, cy] = c, r = 52
     const pts = [cx - r, cy - r, cx + r, cy - r, cx + r, cy + r, cx - r, cy + r]
     if (!criarZona(m, j, pts)) continue
-    criarPortao(m, j, cx, cy - r)
-    criarPortao(m, j, cx, cy + r)
+    // holofotes nos portoes: a noite a fila de civis e a horda que chega ficam a vista
+    criarArmadilha(m, j, A_HOLOFOTE, cx, cy - r + 6)
+    criarArmadilha(m, j, A_HOLOFOTE, cx, cy + r - 6)
     const usados = new Set<number>()
     const dentro = (p: number) => { const pr = m.grade.predios[p]; return pontoNoPoligono(pr.cx, pr.cy, pts) }
     const perto = (p: number) => { const pr = m.grade.predios[p]; const dx = pr.cx - cx, dy = pr.cy - cy; return dx * dx + dy * dy < 110 * 110 }
@@ -67,7 +69,7 @@ export function iaDefesaPreparar(m: Mundo): void {
 }
 
 export function iaDefesaPasso(m: Mundo): void {
-  if (m.passo % 30 !== 7) return
+  if (m.passo % 8 !== 3) return
   const ias = jogadoresIA(m)
   if (!ias.length) return
   const e = m.e, g = m.grade
@@ -86,6 +88,16 @@ export function iaDefesaPasso(m: Mundo): void {
     for (let k = 0; k < d.length; k++) if (d[k] > n) { n = d[k]; melhor = k }
     if (melhor < 0) continue
     const x = ((melhor % bw) + 0.5) * B, y = (Math.floor(melhor / bw) + 0.5) * B
+    // noite: sinalizador sobre a maior horda perto da zona, se ali estiver escuro (um no ceu por vez)
+    if (luzDoDia(m) < 0.3 && n >= 6 && jog.dinheiro >= 400 && !m.luzes.some((l) => l.dono === j && l.ate >= 0) && !iluminado(m, x, y)) {
+      const z = m.zonas.find((zz) => zz.dono === j && !zz.caida)
+      if (z) {
+        let zx = 0, zy = 0
+        for (let k = 0; k < z.pts.length; k += 2) { zx += z.pts[k]; zy += z.pts[k + 1] }
+        zx /= z.pts.length / 2; zy /= z.pts.length / 2
+        if ((zx - x) * (zx - x) + (zy - y) * (zy - y) < 160 * 160) sinalizador(m, j, x, y)
+      }
+    }
     // helicoptero se a horda pressiona uma zona
     if (n >= 8 && (jog.recargas.helicoptero ?? 0) <= m.passo) pedirHelicoptero(m, j, x, y)
     // bombardeio so sem civil nem muro perto

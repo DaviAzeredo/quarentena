@@ -5,6 +5,7 @@ import type { DoWorker, ParaWorker } from '../protocolo.ts'
 let sim: Simulacao | null = null
 const enviar = (m: DoWorker, tr: Transferable[] = []) => (self as unknown as Worker).postMessage(m, tr)
 let msMedia = 0
+const livresPos: Int16Array[] = [], livresCor: Uint8Array[] = []
 
 self.onmessage = (ev: MessageEvent<ParaWorker>) => {
   const d = ev.data
@@ -15,6 +16,7 @@ self.onmessage = (ev: MessageEvent<ParaWorker>) => {
       quadro(0)
       return
     }
+    if (d.tipo === 'devolve') { if (livresPos.length < 3) { livresPos.push(d.pos); livresCor.push(d.cor) } return }
     if (d.tipo === 'ticks' && sim) {
       let assinatura = 0, assinaturaTick = -1
       for (const t of d.lote) {
@@ -35,7 +37,8 @@ self.onmessage = (ev: MessageEvent<ParaWorker>) => {
 function quadro(assinatura: number, assinaturaTick = -1): void {
   if (!sim) return
   const n = sim.m.e.hi
-  const pos = new Int16Array(Math.max(1, n) * 3), cor = new Uint8Array(Math.max(1, n))
+  let pos = livresPos.pop(), cor = livresCor.pop()
+  if (!pos || !cor || pos.length < n * 3) { pos = new Int16Array(Math.max(1024, Math.ceil(n * 1.1)) * 3); cor = new Uint8Array(pos.length / 3) }
   sim.escreverPosicoes(pos, cor)
   const eventos = Float32Array.from(sim.m.eventos)
   sim.m.eventos.length = 0

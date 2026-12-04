@@ -1,4 +1,23 @@
 import * as THREE from 'three'
+import { SOL_DIR } from './chao.ts'
+import { Qualidade } from './qualidade.ts'
+
+export const NEVOA_COR = 0x5c6670
+/** neblina leve: o mapa grande e a cidade em volta tem que aparecer de longe */
+export const NEVOA_DENS = 0.00011
+
+/** gradiente do ceu (zenite azul acinzentado, horizonte enevoado) */
+function ceu(): THREE.Texture {
+  const cv = document.createElement('canvas')
+  cv.width = 2; cv.height = 256
+  const g = cv.getContext('2d')!
+  const gr = g.createLinearGradient(0, 0, 0, 256)
+  gr.addColorStop(0, '#2f4560'); gr.addColorStop(0.55, '#55667a'); gr.addColorStop(1, '#5c6670')
+  g.fillStyle = gr; g.fillRect(0, 0, 2, 256)
+  const t = new THREE.CanvasTexture(cv)
+  t.colorSpace = THREE.SRGBColorSpace
+  return t
+}
 
 /**
  * Cena, camera e laco de desenho. Mundo (x leste, y norte, z altura) vira
@@ -18,26 +37,43 @@ export class Cena {
   private plano = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
   private ndc = new THREE.Vector2()
   readonly ehCelular: boolean
+  readonly qualidade: Qualidade
   aoPerderContexto: () => void = () => {}
 
   readonly canvas: HTMLCanvasElement
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
     this.ehCelular = matchMedia('(pointer: coarse)').matches
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !this.ehCelular, powerPreference: 'high-performance', alpha: false })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.ehCelular ? 1.5 : 2))
-    this.renderer.setClearColor(0x0b0f14)
+    // nitidez: MSAA sempre e densidade ate 2; a Qualidade baixa sozinha se o quadro passar do tempo
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: new URLSearchParams(location.search).get('msaa') !== '0', powerPreference: 'high-performance', alpha: false })
+    this.qualidade = new Qualidade(window.devicePixelRatio, this.ehCelular)
+    this.renderer.setPixelRatio(this.qualidade.densidadeAtual)
+    this.renderer.setClearColor(NEVOA_COR)
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.camera = new THREE.PerspectiveCamera(45, 1, 2, 20000)
-    this.scene.fog = new THREE.Fog(0x0b0f14, 3000, 9000)
-    const hemi = new THREE.HemisphereLight(0xcfe3ff, 0x1a2230, 1.4)
+    // ceu de fim de tarde com neblina no horizonte (a mesma dos shaders dos predios)
+    this.scene.fog = new THREE.FogExp2(NEVOA_COR, NEVOA_DENS)
+    this.scene.background = ceu()
+    const hemi = new THREE.HemisphereLight(0xc9dcf2, 0x2a2620, 1.25)
     this.scene.add(hemi)
-    const sol = new THREE.DirectionalLight(0xfff1d6, 1.6)
-    sol.position.set(-0.5, 1, 0.3)
+    const sol = new THREE.DirectionalLight(0xffe2b8, 1.9)
+    sol.position.copy(SOL_DIR).multiplyScalar(100)
     this.scene.add(sol)
     this.redimensionar()
     window.addEventListener('resize', () => this.redimensionar())
     // celular derruba o contexto WebGL sob pressao de memoria: avisa em vez de tela preta muda
     canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); this.aoPerderContexto() })
+  }
+
+  /** aplica densidade nova ANTES de desenhar (trocar o tamanho depois apaga o quadro: pisca preto) */
+  aplicarQualidade(): boolean {
+    if (!this.qualidade.pendente) return false
+    this.qualidade.pendente = false
+    if (this.renderer.getPixelRatio() !== this.qualidade.densidadeAtual) {
+      this.renderer.setPixelRatio(this.qualidade.densidadeAtual)
+      this.redimensionar()
+    }
+    return true
   }
 
   redimensionar(): void {
@@ -57,7 +93,7 @@ export class Cena {
     const L = this.limites
     this.alvoX = Math.min(L.x1, Math.max(L.x0, this.alvoX))
     this.alvoY = Math.min(L.y1, Math.max(L.y0, this.alvoY))
-    this.dist = Math.min(4500, Math.max(25, this.dist))
+    this.dist = Math.min(11000, Math.max(25, this.dist))
     this.inclinacao = Math.min(1.05, Math.max(0, this.inclinacao))
     const s = Math.sin(this.inclinacao), c = Math.cos(this.inclinacao)
     const tx = this.alvoX, tz = -this.alvoY

@@ -1,14 +1,14 @@
 /* Portao de pureza do nucleo (padrao herdado de republica-nucleo).
  * O nucleo roda igual em Node, no Worker e em cada par do lockstep. Por isso:
  * sem DOM, sem three, sem relogio, sem Math.random e sem funcao transcendental
- * nativa (sin/cos/exp... variam entre motores JS e quebram o determinismo). */
+ * nativa nem ** (sin/cos/exp/pow variam entre motores JS e quebram o determinismo). */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve, relative } from 'node:path'
 
 const RAIZ = resolve(process.argv[2] ?? 'src/nucleo')
 const IMPORT_PROIBIDO = /from\s+['"](react|react-dom|three|peerjs|@react-three\/[\w-]+)|from\s+['"][^'"]*\.css['"]/
 const GLOBAL_PROIBIDO =
-  /\b(document|window|navigator|localStorage|requestAnimationFrame|HTMLElement|HTMLCanvasElement|postMessage)\b|performance\.now|Date\.now|import\.meta\.env|Math\.random|Math\.(sin|cos|tan|atan2|atan|asin|acos|exp|log|pow|hypot|cbrt)\b/
+  /\b(document|window|navigator|localStorage|requestAnimationFrame|HTMLElement|HTMLCanvasElement|postMessage)\b|performance\.now|Date\.now|import\.meta\.env|Math\.random|Math\.(sin|cos|tan|atan2|atan|asin|acos|exp|log|pow|hypot|cbrt)\b|\s\*\*\s/
 
 function varrer(dir, saida = []) {
   for (const n of readdirSync(dir)) {
