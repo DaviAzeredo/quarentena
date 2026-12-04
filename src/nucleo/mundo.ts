@@ -46,6 +46,8 @@ export interface Guarnicao {
   nivel: number; investido: number; fogo: number; fx: number; fy: number; campoVer: number
   /** soldados quando foi criada (reembolso proporcional aos vivos) */
   cheio: number
+  /** 0 posta na rua (patrulha), 1 posta num predio (defende e retoma); passo da proxima patrulha */
+  origem: number; proxPatrulha: number
 }
 export interface Hold { id: number; dono: number; x: number; y: number; rExt: number; rInt: number }
 export interface Corredor { id: number; dono: number; pts: number[] }

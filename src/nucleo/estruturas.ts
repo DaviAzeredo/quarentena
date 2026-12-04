@@ -3,7 +3,7 @@ import {
 } from './constantes.ts'
 import { poligonoSimples, pontoNoPoligono } from './geom.ts'
 import { FASE_COMBATE, FASE_PREP, TIME_EXERCITO, type Guarnicao, type Mundo, type Segmento, type Zona } from './mundo.ts'
-import { Q_ABRIGANDO, ehMovel, novoEsquadrao } from './esquadroes.ts'
+import { Q_ABRIGANDO, andarDaVez, ehMovel, novoEsquadrao } from './esquadroes.ts'
 import { interiorDe, posicionarNoNivel, soldadoEntra } from './predios.ts'
 
 function cobrar(m: Mundo, j: number, valor: number): boolean {
@@ -232,6 +232,8 @@ export function criarGuarnicao(m: Mundo, j: number, p: number, tipo: number, niv
   if (!exercito(m, j)) return false
   const pr = m.grade.predios[p], st = GUARNICOES[tipo]
   if (!pr || !st) return false
+  // sniper, morteiro e torreta sao postos fixos: sempre no teto
+  if (!ehMovel(tipo)) nivel = pr.andares
   if (nivel < 0 || nivel > pr.andares) { m.msg(j, 'Andar invalido'); return false }
   if (m.guarnicaoDe[p] + st.soldados > m.lotacao(p)) { m.msg(j, 'Predio lotado (' + m.lotacao(p) + ' soldados)'); return false }
   const emPrep = m.fase === FASE_PREP
@@ -246,7 +248,7 @@ export function criarGuarnicao(m: Mundo, j: number, p: number, tipo: number, niv
   const gu: Guarnicao = ehMovel(tipo) ? novoEsquadrao(m, j, p, nivel) : {
     id: m.novoId(), predio: p, andar: nivel, tipo, dono: j, pentes: st.pentes + 2 * (m.jogadores[j]?.melhorias[U_PENTES] ?? 0), municao: st.pente, recarga: 0, soldados: [], ativa: true,
     movel: false, modo: 0, dx: 0, dy: 0, ax: pr.cx, ay: pr.cy, campo: null, campoCel: -1, calmo: 0, ameaca: 0, zx: 0, zy: 0,
-    nivel: 1, investido: st.custo, fogo: 0, fx: 0, fy: 0, campoVer: -1, cheio: 0,
+    nivel: 1, investido: st.custo, fogo: 0, fx: 0, fy: 0, campoVer: -1, cheio: 0, origem: 1, proxPatrulha: 0,
   }
   if (!gu.movel) m.guarnicoes.push(gu)
   else if (!emPrep) gu.modo = Q_ABRIGANDO
@@ -257,7 +259,10 @@ export function criarGuarnicao(m: Mundo, j: number, p: number, tipo: number, niv
     if (i < 0) break
     m.e.sub[i] = tipo; m.e.dono[i] = j; m.e.hp[i] = HP.soldado; m.e.alvo[i] = gu.id
     gu.soldados.push(i)
-    if (emPrep) { posicionarNoNivel(m, i, p, nivel, gu.soldados.length - 1 + m.guarnicaoDe[p]); m.e.estado[i] = S_POSTO }
+    // esquadrao posto no predio se espalha (terreo e teto); torreta, sniper e morteiro ficam no andar escolhido
+    const meu = gu.movel ? andarDaVez(k, pr.andares) : nivel
+    m.e.folego[i] = meu
+    if (emPrep) { posicionarNoNivel(m, i, p, meu, gu.soldados.length - 1 + m.guarnicaoDe[p]); m.e.estado[i] = S_POSTO }
     else { m.celDe[i] = c; soldadoEntra(m, i, p); m.e.estado[i] = S_SUBINDO }
     m.nSoldados++
   }

@@ -9,6 +9,7 @@ import { Cena, NEVOA_COR } from './render/cena.ts'
 import { criarChao } from './render/chao.ts'
 import { Predios } from './render/predios.ts'
 import { Contexto } from './render/contexto.ts'
+import { Postos } from './render/postos.ts'
 import { CORES_DONO, Pontos } from './render/pontos.ts'
 import { Estruturas } from './render/estruturas.ts'
 import { Efeitos } from './render/efeitos.ts'
@@ -41,6 +42,7 @@ export class Jogo {
   readonly pontos = new Pontos()
   readonly estruturas: Estruturas
   readonly efeitos = new Efeitos()
+  readonly postos: Postos
   readonly previa = new THREE.Group()
   private worker: Worker
   hud: Hud | null = null
@@ -80,6 +82,8 @@ export class Jogo {
     this.estruturas = new Estruturas(this.grade)
     this.estruturas.visaoTime = this.meuTime
     this.cena.scene.add(this.estruturas.raiz, this.pontos.obj, this.pontos.brilho, this.efeitos.raiz, this.previa)
+    this.postos = new Postos(this.grade)
+    this.cena.scene.add(this.postos.raiz)
     this.pocas.frustumCulled = false
     this.pocas.renderOrder = 4
     this.pocas.count = 0
@@ -144,6 +148,7 @@ export class Jogo {
       const t = Math.min(1, (agora - this.tQuadro) / this.intervaloQuadro)
       this.pontos.interpolar(t, esc, this.cena.inclinacao, this.cena.renderer.getPixelRatio())
       this.efeitos.animar(dt, esc)
+      this.postos.animar(dt)
       this.estruturas.pulsar(agora / 1000)
       this.aplicarLuz(dt)
       this.pontos.luzes(1 - this.luz, this.meuTime === 1, this.luzesLista)
@@ -222,6 +227,7 @@ export class Jogo {
     this.hud = d.hud
     this.luzAlvo = d.hud.luz
     this.juntarLuzes(d.hud, d.aeronaves)
+    this.postos.atualizar(d.hud.unidades)
     try {
       if (d.estruturas) { this.snapshot = d.estruturas; this.estruturas.visaoTime = meu; this.estruturas.atualizar(d.estruturas) }
       this.estruturas.hp(d.hud.segHp)

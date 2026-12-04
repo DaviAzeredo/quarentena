@@ -282,8 +282,10 @@ export function passoInteriores(m: Mundo): void {
     if (!it) continue
     const temZumbi = m.ocZumb[b] > 0
     // nivel mais baixo com zumbi (civis fogem para cima dele)
-    let zMin = 99999
-    if (temZumbi) for (let k = a; k < z; k++) { const j = itens[k]; if (e.tipo[j] === T_ZUMBI) { const n = e.andar[j]; if (n < zMin) zMin = n } }
+    let zMin = 99999, zMax = -1
+    if (temZumbi) for (let k = a; k < z; k++) { const j = itens[k]; if (e.tipo[j] === T_ZUMBI) { const n = e.andar[j]; if (n < zMin) zMin = n; if (n > zMax) zMax = n } }
+    // tropa no predio: com o dobro dos zumbis, desce e retoma; senao recua para acima do zumbi mais alto
+    const retoma = !temZumbi || m.ocSold[b] >= 2 * m.ocZumb[b]
     const resgateVindo = m.aeronaves.length > 0 && m.aeronaves.some((av) => av.tipo === 'resgate' && av.predio === b && av.fase <= 1)
     let nAlvos = 0
     if (temZumbi) for (let k = a; k < z; k++) { const j = itens[k]; const t = e.tipo[j]; if (t === T_CIVIL || t === T_SOLDADO) alvos[nAlvos++] = j }
@@ -306,7 +308,11 @@ export function passoInteriores(m: Mundo): void {
         }
       } else if (t === T_SOLDADO) {
         const gu = m.guarnicoes.find((gg) => gg.id === e.alvo[i])
-        const nivel = gu ? gu.andar : 0
+        // o andar dele: esquadrao posto no predio espalhado (folego guarda o andar); o resto no andar da guarnicao
+        const base = gu ? (gu.movel && gu.origem === 1 ? Math.min(it.F, e.folego[i]) : gu.andar) : 0
+        const nivel = retoma || base > zMax ? base : Math.min(it.F, zMax + 1)
+        // alvo mudou depois de postado: volta a andar
+        if (e.estado[i] === S_POSTO && e.degrau[i] === 0 && e.andar[i] !== nivel) e.estado[i] = S_SUBINDO
         if (gu && gu.movel && gu.modo === 6) {
           // esquadrao descendo para voltar a rua
           if (rumoNivel(m, it, b, i, 0)) {

@@ -118,7 +118,6 @@ export class Interface {
   private fim: HTMLElement | null = null
   private ordemMover = -1
   private ordemFogo = -1
-  private andarPref: 'teto' | 'meio' | 'terreo' = 'teto'
   private raioHold: number = HOLD.padrao
   private camAltura = false
   private camIcones = true
@@ -347,14 +346,11 @@ export class Interface {
 
   private painelUnidade(tipo: number): void {
     const st = GUARNICOES[tipo]
-    const ondas = tipo === 0 ? 'Toque na rua: desembarca um esquadrão de 8 que anda, recua, flanqueia e sobe em prédio. Toque num prédio: guarnece o prédio.' : 'Toque num prédio: a tropa fica fixa no andar escolhido. Mais alto = mais alcance.'
-    const op = (v: string, t: string) => `<button data-a="${v}" class="${this.andarPref === v ? 'on' : ''}">${t}</button>`
+    const ondas = tipo === 0
+      ? 'Toque na rua: desembarca um esquadrão de 8 que patrulha, caça a horda e evacua prédios. Toque num prédio: a guarnição se espalha entre térreo e teto, recua para cima se invadirem e retoma.'
+      : 'Posto fixo: toque num prédio e ele é montado no teto (mais alto = mais alcance). Não se move.'
     this.mostrarPainel(`<p><b>${NOME_UNIDADE[tipo]}</b> ${$(st.custo)} · ${tipo === 0 ? 8 : st.soldados} soldados — ${ondas}</p>
-      <table>${this.linhasStats(tipo, 1)}</table>
-      <div class="linha">${op('teto', 'Teto')}${op('meio', 'Meio')}${op('terreo', 'Térreo')}</div><button data-a="ok">[Esc] Cancelar</button>`, {
-      teto: () => { this.andarPref = 'teto'; this.painelUnidade(tipo) }, meio: () => { this.andarPref = 'meio'; this.painelUnidade(tipo) },
-      terreo: () => { this.andarPref = 'terreo'; this.painelUnidade(tipo) }, ok: () => this.escolher('ver'),
-    })
+      <table>${this.linhasStats(tipo, 1)}</table><button data-a="ok">[Esc] Cancelar</button>`, { ok: () => this.escolher('ver') })
   }
 
   private painelHold(): void {
@@ -371,10 +367,8 @@ export class Interface {
     }
   }
 
-  private andarEm(p: number): number {
-    const a = this.jogo.grade.predios[p].andares
-    return this.andarPref === 'teto' ? a : this.andarPref === 'meio' ? Math.round(a / 2) : 0
-  }
+  /** posto fixo vai sempre para o teto; a guarnicao se espalha sozinha */
+  private andarEm(p: number): number { return this.jogo.grade.predios[p].andares }
 
   private toque(x: number, y: number): void {
     const f = this.ferramenta

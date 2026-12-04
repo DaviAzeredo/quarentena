@@ -1,6 +1,6 @@
 import { CEL, G_LIVRE, GUARNICOES, HP, INF, S_POSTO, S_SUBINDO, T_SOLDADO, T_ZUMBI, VEL, U_PENTES } from './constantes.ts'
 import { descer } from './campo.ts'
-import { TIME_EXERCITO, type Guarnicao, type Mundo } from './mundo.ts'
+import { FASE_COMBATE, TIME_EXERCITO, type Guarnicao, type Mundo } from './mundo.ts'
 
 /** soldado atravessa muro e portao da zona (escada de servico): [livre, predio, agua, muro, portao] */
 const PASSA_SOLDADO = Uint8Array.from([1, 0, 0, 1, 1])
@@ -60,7 +60,7 @@ export function novoEsquadrao(m: Mundo, j: number, predio: number, andar: number
   const gu: Guarnicao = {
     id: m.novoId(), predio, andar, tipo: 0, dono: j, pentes: st.pentes + 2 * (m.jogadores[j]?.melhorias[U_PENTES] ?? 0), municao: st.pente, recarga: 0, soldados: [], ativa: true,
     movel: true, modo: predio >= 0 ? Q_ABRIGADO : Q_PARADO, dx: 0, dy: 0, ax: 0, ay: 0, campo: null, campoCel: -1, calmo: 0, ameaca: 0, zx: 0, zy: 0,
-    nivel: 1, investido: st.custo, fogo: 0, fx: 0, fy: 0, campoVer: -1, cheio: 0,
+    nivel: 1, investido: st.custo, fogo: 0, fx: 0, fy: 0, campoVer: -1, cheio: 0, origem: predio >= 0 ? 1 : 0, proxPatrulha: 0,
   }
   m.guarnicoes.push(gu)
   return gu
@@ -73,6 +73,8 @@ export function moverEsquadrao(m: Mundo, j: number, id: number, x: number, y: nu
   gu.dx = x; gu.dy = y
   gu.modo = gu.predio >= 0 ? Q_SAINDO : Q_MOVENDO
   gu.calmo = 0
+  gu.origem = 0
+  gu.proxPatrulha = m.passo + m.emPassos(30)
   return true
 }
 
@@ -124,7 +126,8 @@ function decidir(m: Mundo, gu: Guarnicao): void {
     const [z] = ameaca(m, pr.cx, pr.cy, RAIO_AMEACA * 1.5)
     gu.ameaca = z
     gu.calmo = z === 0 && m.ocZumb[gu.predio] === 0 ? gu.calmo + 2 : 0
-    if (gu.calmo > m.emPassos(20)) { gu.modo = Q_SAINDO; gu.dx = pr.cx; gu.dy = pr.cy }
+    // posta no predio pelo jogador: fica e defende; abrigada por tatica: volta para a rua quando acalma
+    if (gu.origem === 0 && gu.calmo > m.emPassos(20)) { gu.modo = Q_SAINDO; gu.dx = pr.cx; gu.dy = pr.cy }
     return
   }
   if (gu.modo === Q_ABRIGANDO || gu.modo === Q_SAINDO || nRua === 0) return
@@ -135,6 +138,8 @@ function decidir(m: Mundo, gu: Guarnicao): void {
     gu.calmo += 2
     if (gu.modo === Q_COMBATE || gu.modo === Q_FLANQUEANDO || (gu.modo === Q_RECUANDO && gu.calmo > m.emPassos(6))) { gu.modo = Q_PARADO; gu.ax = cx; gu.ay = cy }
     if (ordem) { gu.ax = gu.dx; gu.ay = gu.dy; if (d2(cx - gu.dx, cy - gu.dy) < 36) gu.modo = Q_PARADO }
+    // tropa de rua parada e calma: patrulha (caca a horda perto dos civis, passa nos predios com gente)
+    if (gu.modo === Q_PARADO && gu.origem === 0 && m.fase === FASE_COMBATE && m.passo >= gu.proxPatrulha && gu.calmo > m.emPassos(3)) patrulhar(m, gu, cx, cy)
     return
   }
   gu.calmo = 0
@@ -167,6 +172,53 @@ function decidir(m: Mundo, gu: Guarnicao): void {
   // 3) combate: segura posicao (ou segue a ordem atirando)
   if (!ordem) { if (gu.modo !== Q_COMBATE) { gu.ax = cx; gu.ay = cy } gu.modo = Q_COMBATE }
   else { gu.ax = gu.dx; gu.ay = gu.dy }
+}
+
+/**
+ * Patrulha: o melhor bloco de 12 m com zumbis num raio de 220 m (mais peso onde ha civil e
+ * mais perto), sem atacar horda maior que 3x o esquadrao; sem horda, o predio com mais gente em
+ * casa perto (a tropa passando faz o predio evacuar para a zona); sem isso, um ponto a 80-140 m.
+ */
+const RAIO_PATRULHA = 220
+function patrulhar(m: Mundo, gu: Guarnicao, cx: number, cy: number): void {
+  const g = m.grade, d = m.densidadeZumbis(), bw = Math.ceil(g.W / 4), B = 4 * CEL
+  const n = gu.soldados.length
+  let melhor = -1, nota = 0
+  const r = Math.ceil(RAIO_PATRULHA / B), bx0 = Math.floor(cx / B), by0 = Math.floor(cy / B), bh = Math.ceil(g.H / 4)
+  for (let by = Math.max(0, by0 - r); by <= Math.min(bh - 1, by0 + r); by++) for (let bx = Math.max(0, bx0 - r); bx <= Math.min(bw - 1, bx0 + r); bx++) {
+    const k = by * bw + bx, z = d[k]
+    if (z === 0 || z > n * 3) continue
+    const x = (bx + 0.5) * B, y = (by + 0.5) * B, dist = Math.sqrt(d2(x - cx, y - cy))
+    if (dist > RAIO_PATRULHA) continue
+    const c = g.cel(x, y)
+    const civ = m.hashAlvo.cabeca[c] >= 0 ? 2 : 1
+    const v = (z * civ) / (1 + dist / 60)
+    if (v > nota) { nota = v; melhor = k }
+  }
+  let tx: number, ty: number
+  if (melhor >= 0) { tx = ((melhor % bw) + 0.5) * B; ty = (Math.floor(melhor / bw) + 0.5) * B }
+  else {
+    let pb = -1, pn = 0
+    for (const p of g.predios) {
+      if (m.moradores[p.id] <= 0 || !p.portas.length || m.evacuando[p.id]) continue
+      const dist = Math.sqrt(d2(p.cx - cx, p.cy - cy))
+      if (dist > RAIO_PATRULHA) continue
+      const v = m.moradores[p.id] / (1 + dist / 60)
+      if (v > pn) { pn = v; pb = p.id }
+    }
+    if (pb >= 0) { const c = g.predios[pb].portas[0]; tx = g.centroX(c); ty = g.centroY(c) }
+    else { const a = m.rng.f() * 6.283185307179586, l = 80 + m.rng.f() * 60; tx = cx + l * cosseno(a); ty = cy + l * seno(a) }
+  }
+  tx = Math.min(g.W * CEL - 2, Math.max(2, tx)); ty = Math.min(g.H * CEL - 2, Math.max(2, ty))
+  gu.dx = tx; gu.dy = ty; gu.modo = Q_MOVENDO
+  gu.proxPatrulha = m.passo + m.emPassos(12)
+}
+
+/** andar de cada soldado de uma guarnicao posta no predio: a maioria no terreo e no teto */
+export function andarDaVez(k: number, F: number): number {
+  if (F <= 0) return 0
+  const ordem = [0, F, 0, F, Math.round(F / 2), 0, F, Math.max(1, Math.round(F / 3))]
+  return Math.min(F, ordem[k % ordem.length])
 }
 
 function predioAlto(m: Mundo, x: number, y: number, raio: number): number {
@@ -245,6 +297,7 @@ export function passoEsquadroes(m: Mundo): void {
     if (gu.modo === Q_ABRIGANDO && naRua === 0 && dentro > 0) gu.modo = Q_ABRIGADO
     if (gu.modo === Q_SAINDO && dentro === 0) {
       gu.predio = -1
+      gu.origem = 0
       const [cx, cy] = centro(m, gu)
       const ordenado = d2(gu.dx - cx, gu.dy - cy) > 64
       gu.modo = ordenado ? Q_MOVENDO : Q_PARADO

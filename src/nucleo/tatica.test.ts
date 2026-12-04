@@ -5,6 +5,7 @@ import { FASE_COMBATE, TIME_EXERCITO, TIME_ZUMBI } from './mundo.ts'
 import { M_ESTALADOR, RENDA, T_CIVIL, T_SOLDADO, T_ZUMBI, Z_CACANDO, Z_EMBOSCADA } from './constantes.ts'
 import { Q_ABRIGADO, Q_ABRIGANDO, Q_RECUANDO } from './esquadroes.ts'
 import { esconderEstalador } from './horda.ts'
+import { entrarPredio } from './predios.ts'
 
 const mapa = (predios: { pts: number[]; andares: number }[] = []): MapaCompacto => ({ versao: 1, nome: 't', largura: 400, altura: 400, predios, ruas: [], agua: [], rios: [], pontes: [], populacaoSugerida: 0, focos: [] })
 const predio = (x: number, y: number, a = 6) => ({ pts: [x, y, x + 16, y, x + 16, y + 16, x, y + 16], andares: a })
@@ -141,5 +142,67 @@ describe('zona moldada pelas ruas', () => {
     for (const sg of m.segmentos) for (const c of sg.celulas) expect(g.predio[c]).toBe(-1)
     // o predio B (de fora) nao ganhou celula de zona
     for (let c = 0; c < g.tipo.length; c++) if (g.predio[c] === 1) expect(g.zona[c]).toBe(0)
+  })
+})
+
+describe('alocacao de origem', () => {
+  it('guarnicao posta no predio se espalha: maioria no terreo e no teto', () => {
+    const s = sim(mapa([predio(110, 92, 8)])), m = s.m
+    m.fase = 0
+    s.aplicar({ j: 0, k: 'guarnicao', a: [0, 0, 8] })
+    const gu = m.guarnicoes[0]
+    expect(gu.origem).toBe(1)
+    const andares = gu.soldados.map((i) => m.e.andar[i]).sort((a, b) => a - b)
+    expect(andares).toEqual([0, 0, 8, 8])
+  })
+
+  it('zumbis invadem: o terreo recua para cima; com vantagem, desce e retoma', () => {
+    const s = sim(mapa([predio(110, 92, 8)])), m = s.m
+    m.fase = 0
+    s.aplicar({ j: 0, k: 'guarnicao', a: [0, 0, 8] })
+    const gu = m.guarnicoes[0]
+    m.fase = FASE_COMBATE
+    const terreo = gu.soldados.filter((i) => m.e.andar[i] === 0)
+    // horda dentro no terreo, maior que a tropa
+    const p = m.grade.predios[0]
+    const zs: number[] = []
+    for (let k = 0; k < 6; k++) { const z = m.criarZumbi(m.grade.centroX(p.portas[0]), m.grade.centroY(p.portas[0]), 1); entrarPredio(m, z, 0); m.e.timer[z] = 30000; zs.push(z) }
+    m.contarPopulacao()
+    let subiu = false
+    for (let t = 0; t < 60 && !subiu; t++) { s.passoMundo(); subiu = terreo.every((i) => m.e.tipo[i] !== T_SOLDADO || m.e.andar[i] >= 1 || m.e.degrau[i] > 0) }
+    expect(subiu).toBe(true)
+    // horda cai para menos da metade da tropa: retoma o terreo
+    for (const z of zs) if (m.e.tipo[z] === T_ZUMBI) m.matar(z, 0)
+    m.contarPopulacao()
+    let voltou = false
+    for (let t = 0; t < 200 && !voltou; t++) { s.passoMundo(); voltou = terreo.some((i) => m.e.tipo[i] === T_SOLDADO && m.e.andar[i] === 0 && m.e.degrau[i] === 0) }
+    expect(voltou).toBe(true)
+  })
+
+  it('esquadrao posto na rua patrulha: vai sozinho atras da horda perto', () => {
+    const s = sim(mapa()), m = s.m
+    s.aplicar({ j: 0, k: 'tropa', a: [100, 100] })
+    const gu = m.guarnicoes[0]
+    expect(gu.origem).toBe(0)
+    for (let k = 0; k < 5; k++) { const z = m.criarZumbi(260 + k, 100, 1); m.e.timer[z] = 30000 }
+    m.e.criar(T_CIVIL, 380, 380) // um civil longe: sem civil a partida acaba
+    m.contarPopulacao()
+    for (let t = 0; t < 300; t++) s.passoMundo()
+    const [x] = centro(s, gu.id)
+    expect(x).toBeGreaterThan(170)
+  })
+})
+
+describe('postos fixos', () => {
+  it('sniper, morteiro e torreta vao sempre para o teto, qualquer andar pedido', () => {
+    const s = sim(mapa([predio(110, 92, 7)])), m = s.m
+    m.fase = 0
+    for (const tipo of [1, 2, 3]) s.aplicar({ j: 0, k: 'guarnicao', a: [0, tipo, 2] })
+    expect(m.guarnicoes.length).toBe(3)
+    for (const gu of m.guarnicoes) {
+      expect(gu.movel).toBe(false)
+      expect(gu.andar).toBe(7)
+      for (const i of gu.soldados) expect(m.e.andar[i]).toBe(7)
+    }
   })
 })

@@ -173,7 +173,7 @@ export class Estruturas {
       if (!gu.ativa || gu.predio < 0) continue
       const p = g.predios[gu.predio]
       const sp = new THREE.Sprite(materialIcone(gu.tipo, CORES_DONO[gu.dono] ?? 0xffffff, gu.nivel))
-      sp.position.set(p.cx, p.andares * PE_DIREITO + 6, -p.cy)
+      sp.position.set(p.cx, p.andares * PE_DIREITO + 11, -p.cy) // acima do posto no teto
       sp.scale.set(0.045, 0.045, 1)
       this.icones.add(sp)
     }

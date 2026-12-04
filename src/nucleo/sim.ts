@@ -75,6 +75,8 @@ export interface Unidade {
   municao: number; pente: number; pentes: number; pentesMax: number; emZona: boolean
   dano: number; cadencia: number; alcance: number; area: number; fogo: number
   precoNivel: number; reembolso: number; precoPente: number
+  /** onde o posto esta mirando (zumbi da mira do primeiro soldado); NaN sem alvo */
+  alvoX: number; alvoY: number
 }
 
 export class Simulacao {
@@ -305,6 +307,10 @@ export class Simulacao {
     const pr = gu.predio >= 0 ? m.grade.predios[gu.predio] : null
     const x = n ? sx / n : pr ? pr.cx : gu.ax, y = n ? sy / n : pr ? pr.cy : gu.ay
     const z = pr && !gu.movel ? gu.andar * PE_DIREITO : n ? sz / n : 0
+    // mira: o zumbi do primeiro soldado que tem alvo (o morteiro com ordem de fogo mira o ponto)
+    let alvoX = NaN, alvoY = NaN
+    if (gu.fogo > 0) { alvoX = gu.fx; alvoY = gu.fy }
+    else for (const i of gu.soldados) { const mi = e.mira[i]; if (mi >= 0 && e.tipo[mi] === T_ZUMBI) { alvoX = e.x[mi]; alvoY = e.y[mi]; break } }
     return {
       id, tipo: gu.tipo, dono: gu.dono, nivel: gu.nivel, movel: gu.movel, predio: gu.predio, andar: gu.andar,
       x, y, z, soldados: n, soldadosMax: gu.cheio || st.soldados, hp: n ? hp / n : 0,
@@ -312,6 +318,7 @@ export class Simulacao {
       dano: Math.round(st.dano * NIVEL.dano[nv] * (1 + 0.12 * (m.jogadores[gu.dono]?.melhorias[U_DANO] ?? 0))),
       cadencia: st.cadencia * NIVEL.cadencia[nv], alcance: Math.round((st.alcanceBase + st.alcancePorM * (z + 1.5)) * NIVEL.alcance[nv]),
       area: st.area, fogo: gu.fogo, precoNivel: precoNivel(m, gu), reembolso: valorReembolso(m, gu), precoPente: precoPente(m, gu),
+      alvoX, alvoY,
     }
   }
 

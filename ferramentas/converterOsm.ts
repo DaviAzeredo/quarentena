@@ -127,7 +127,7 @@ for (const cid of CIDADES) {
     manter[k] = 1
   }
   // predio dentro d'agua (pier, erro de dado) sai
-  const prediosOk = predios.filter((p, k) => {
+  const prediosAgua = predios.filter((p, k) => {
     if (!manter[k]) return false
     let cx = 0, cy = 0
     for (let k = 0; k < p.pts.length; k += 2) { cx += p.pts[k]; cy += p.pts[k + 1] }
@@ -135,6 +135,9 @@ for (const cid of CIDADES) {
     const c = Math.min(H - 1, Math.floor(cy / CEL)) * W + Math.min(W - 1, Math.floor(cx / CEL))
     return !agua[c]
   })
+  // quarteirao de vinte casinhas vira poucos predios (custo de simulacao e de desenho sem ganho de jogo)
+  const antesJuntar = prediosAgua.length
+  const prediosOk = juntarPequenos(prediosAgua, ruas, largura, altura)
   // focos: tres ruas residenciais bem separadas, escolha deterministica
   const cand = ruas.filter((r) => r.tipo === 0 && r.largura >= 6).map((r) => [r.pts[0], r.pts[1]]).filter(([x, y]) => dentro(x, y, -60))
   cand.sort((a, b) => (mistura(Math.round(a[0] * 7 + a[1])) - mistura(Math.round(b[0] * 7 + b[1]))))
@@ -165,7 +168,7 @@ for (const cid of CIDADES) {
   let nAgua = 0
   for (const v of agua) nAgua += v
   if (mapa.contexto) console.log('  contexto', mapa.contexto.predios.length, 'predios', mapa.contexto.ruas.length, 'avenidas', `${Math.round(mapa.contexto.x1 - mapa.contexto.x0)}x${Math.round(mapa.contexto.y1 - mapa.contexto.y0)} m`)
-  console.log(cid.id, `${largura}x${altura} m`, 'predios', prediosOk.length, 'sobrepostos fora', sobrepostos, 'ruas', ruas.length, 'pontes', pontes.length, 'agua', ((100 * nAgua) / (W * H)).toFixed(1) + '%', 'verde', verde.length, 'areia', areia.length, 'pop', mapa.populacaoSugerida, (txt.length / 1024).toFixed(0) + ' KB')
+  console.log(cid.id, `${largura}x${altura} m`, 'predios', antesJuntar, '->', prediosOk.length, 'sobrepostos fora', sobrepostos, 'ruas', ruas.length, 'pontes', pontes.length, 'agua', ((100 * nAgua) / (W * H)).toFixed(1) + '%', 'verde', verde.length, 'areia', areia.length, 'pop', mapa.populacaoSugerida, (txt.length / 1024).toFixed(0) + ' KB')
 }
 const indice = CIDADES.filter((c) => existsSync(`public/mapas/${c.id}.json`)).map((c) => {
   const m = JSON.parse(readFileSync(`public/mapas/${c.id}.json`, 'utf8'))
@@ -296,4 +299,81 @@ function contexto(bb: number[], els: El[], P: (g: Geo) => [number, number], larg
   const CC = 15, w = Math.ceil((x1 - x0) / CC), h = Math.ceil((y1 - y0) / CC)
   const agua = rasterAgua(CC, x0, y0, w, h, litoral, aguaPol)
   return { x0, y0, x1, y1, predios, ruas, verde, agua: { cel: CC, w, h, rle: rle(agua) } }
+}
+
+/**
+ * Junta predios pequenos colados (vao ate 1,5 m) num predio so: o contorno convexo do grupo,
+ * altura media pela area. So junta se nenhuma rua cruza o contorno (senao o predio fecharia a rua)
+ * e se o contorno nao passa de 2,2x a area somada (patio interno vira predio; esquina nao). Os
+ * minusculos que sobram (abaixo de 40 m2) saem.
+ */
+function juntarPequenos(ps: PredioMapa[], ruas: RuaMapa[], largura: number, altura: number): PredioMapa[] {
+  const PEQ = 300, OC = 1.5, ow = Math.ceil(largura / OC), oh = Math.ceil(altura / OC)
+  const dono = new Int32Array(ow * oh).fill(-1)
+  const areas = ps.map((p) => areaPoligono(p.pts))
+  const pai = ps.map((_, k) => k)
+  const raiz = (k: number): number => { while (pai[k] !== k) { pai[k] = pai[pai[k]]; k = pai[k] } return k }
+  const unir = (a: number, b: number) => { const ra = raiz(a), rb = raiz(b); if (ra !== rb) pai[Math.max(ra, rb)] = Math.min(ra, rb) }
+  ps.forEach((p, k) => {
+    if (areas[k] >= PEQ) return
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (let q = 0; q < p.pts.length; q += 2) { x0 = Math.min(x0, p.pts[q]); x1 = Math.max(x1, p.pts[q]); y0 = Math.min(y0, p.pts[q + 1]); y1 = Math.max(y1, p.pts[q + 1]) }
+    for (let cy = Math.max(0, Math.floor(y0 / OC) - 1); cy <= Math.min(oh - 1, Math.floor(y1 / OC) + 1); cy++)
+      for (let cx = Math.max(0, Math.floor(x0 / OC) - 1); cx <= Math.min(ow - 1, Math.floor(x1 / OC) + 1); cx++) {
+        // celula do predio ou colada nele (1 celula de folga = vao de ate 1,5 m)
+        let perto = pontoNoPoligono((cx + 0.5) * OC, (cy + 0.5) * OC, p.pts)
+        if (!perto) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (pontoNoPoligono((cx + 0.5 + dx) * OC, (cy + 0.5 + dy) * OC, p.pts)) { perto = true; break }
+        if (!perto) continue
+        const c = cy * ow + cx
+        if (dono[c] >= 0) unir(dono[c], k); else dono[c] = k
+      }
+  })
+  const grupos = new Map<number, number[]>()
+  ps.forEach((_, k) => { if (areas[k] < PEQ) { const r = raiz(k); const l = grupos.get(r); if (l) l.push(k); else grupos.set(r, [k]) } })
+  // segmentos de rua (filtro por caixa)
+  const segs: number[][] = []
+  for (const r of ruas) for (let k = 0; k + 3 < r.pts.length; k += 2) segs.push([r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]])
+  const cruza = (h: number[]): boolean => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+    for (let q = 0; q < h.length; q += 2) { x0 = Math.min(x0, h[q]); x1 = Math.max(x1, h[q]); y0 = Math.min(y0, h[q + 1]); y1 = Math.max(y1, h[q + 1]) }
+    for (const [ax, ay, bx, by] of segs) {
+      if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1 || Math.max(ay, by) < y0 || Math.min(ay, by) > y1) continue
+      if (pontoNoPoligono(ax, ay, h) || pontoNoPoligono(bx, by, h) || pontoNoPoligono((ax + bx) / 2, (ay + by) / 2, h)) return true
+      const n = h.length / 2
+      for (let i = 0; i < n; i++) { const j = (i + 1) % n; if (corta(ax, ay, bx, by, h[i * 2], h[i * 2 + 1], h[j * 2], h[j * 2 + 1])) return true }
+    }
+    return false
+  }
+  const out: PredioMapa[] = ps.filter((_, k) => areas[k] >= PEQ)
+  for (const l of grupos.values()) {
+    const soma = l.reduce((a, k) => a + areas[k], 0)
+    if (l.length > 1) {
+      const pts: [number, number][] = []
+      for (const k of l) for (let q = 0; q < ps[k].pts.length; q += 2) pts.push([ps[k].pts[q], ps[k].pts[q + 1]])
+      const h = casca(pts)
+      if (h.length >= 6 && areaPoligono(h) <= soma * 2.2 && !cruza(h)) {
+        const andares = Math.max(1, Math.round(l.reduce((a, k) => a + areas[k] * ps[k].andares, 0) / soma))
+        out.push({ pts: h, andares })
+        continue
+      }
+    }
+    for (const k of l) if (areas[k] >= 40) out.push(ps[k])
+  }
+  return out
+}
+
+/** contorno convexo (cadeia monotona), anti-horario */
+function casca(p: [number, number][]): number[] {
+  p.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const cruz = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+  const lo: [number, number][] = [], hi: [number, number][] = []
+  for (const q of p) { while (lo.length >= 2 && cruz(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q) }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (hi.length >= 2 && cruz(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q) }
+  const h = lo.slice(0, -1).concat(hi.slice(0, -1))
+  return h.flat().map((v) => Math.round(v * 10) / 10)
+}
+
+function corta(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): boolean {
+  const o = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px))
+  return o(ax, ay, bx, by, cx, cy) !== o(ax, ay, bx, by, dx, dy) && o(cx, cy, dx, dy, ax, ay) !== o(cx, cy, dx, dy, bx, by)
 }
