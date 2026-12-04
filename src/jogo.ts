@@ -147,7 +147,7 @@ export class Jogo {
       const esc = this.cena.escalaPixel()
       const t = Math.min(1, (agora - this.tQuadro) / this.intervaloQuadro)
       this.pontos.interpolar(t, esc, this.cena.inclinacao, this.cena.renderer.getPixelRatio())
-      this.efeitos.animar(dt, esc)
+      this.efeitos.animar(dt, esc, this.cena.renderer.getPixelRatio())
       this.postos.animar(dt)
       this.estruturas.pulsar(agora / 1000)
       this.aplicarLuz(dt)
@@ -222,6 +222,7 @@ export class Jogo {
     this.pontos.quadro(d.n, d.pos, d.cor, meu === 0 ? (k) => (k === 12 ? 0 : k) : (k) => (k === 12 ? 13 : k))
     // ja copiado: devolve os buffers ao worker
     this.worker.postMessage({ tipo: 'devolve', pos: d.pos, cor: d.cor }, [d.pos.buffer, d.cor.buffer])
+    this.postos.origemDosTiros(d.eventos)
     this.efeitos.eventos(d.eventos)
     this.efeitos.naves(d.aeronaves)
     this.hud = d.hud

@@ -105,6 +105,19 @@ describe('exercito: esquadroes', () => {
   })
 })
 
+describe('escolta com civis cansados', () => {
+  it('civis que ja vinham fugindo (sem folego) acompanham a escolta ate a zona', () => {
+    const s = sim(mapa()), m = s.m
+    s.aplicar({ j: 0, k: 'zona', a: [150, 150, 250, 150, 250, 250, 150, 250] })
+    s.aplicar({ j: 0, k: 'tropa', a: [530, 200] })
+    const civis: number[] = []
+    for (let k = 0; k < 8; k++) { const c = m.e.criar(T_CIVIL, 522 + (k % 4) * 3, 192 + Math.floor(k / 4) * 6); m.e.estado[c] = C_PANICO; m.e.folego[c] = 0; civis.push(c) }
+    m.contarPopulacao()
+    for (let t = 0; t < 700; t++) s.passoMundo()
+    expect(civis.filter((c) => m.e.tipo[c] === T_CIVIL && m.e.estado[c] === C_SALVO).length).toBeGreaterThanOrEqual(6)
+  })
+})
+
 describe('exercito: reforco da IA', () => {
   it('nao empilha esquadrao no mesmo predio: tropa de rua, predios diferentes e nivel', () => {
     const s = sim(mapa([predio(110, 110, 9), predio(150, 110, 8), predio(110, 150, 7), predio(150, 150, 6)]), false), m = s.m

@@ -104,7 +104,8 @@ describe('zona segura e muro', () => {
     const z = m.criarZumbi(20, 160, -1)
     s.tick([{ j: 0, k: 'pronto', a: [] }])
     m.focos = []
-    for (let t = 0; t < 400; t++) s.passoMundo()
+    // 300 passos (2 min): o zumbi comum (2,9 m/s) chega cedo e um muro de 500 de vida aguenta ~2 min de pancada
+    for (let t = 0; t < 300; t++) s.passoMundo()
     expect(m.e.tipo[civ]).toBe(T_CIVIL)
     expect(m.e.estado[civ]).toBe(C_SALVO)
     // zumbi encostou mas nao entrou: muro inteiro e ele do lado de fora

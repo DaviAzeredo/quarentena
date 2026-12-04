@@ -113,6 +113,7 @@ uniform float uT;
 uniform float uEscala;
 uniform vec3 uPaleta[40];
 uniform vec2 uBrilhoTam;
+uniform float uDens;
 uniform float uNevoaDens;
 uniform float uNoite;
 uniform float uHorda;
@@ -143,7 +144,8 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(p.x, p.z + 0.9, -p.y, 1.0);
   gl_Position = projectionMatrix * mv;
   float t = k == 9 ? 9.0 : 6.5;
-  gl_PointSize = clamp(t * uEscala / -mv.z, uBrilhoTam.x, uBrilhoTam.y);
+  // em px de CSS vezes a densidade: no celular (densidade 2-3) a aura sumia atras do proprio zumbi
+  gl_PointSize = clamp(t * uEscala / -mv.z, uBrilhoTam.x * uDens, uBrilhoTam.y * uDens);
   float d = -mv.z * uNevoaDens;
   // a noite a aura so acende na luz
   vCor = uPaleta[k] * exp(-d * d) * visivelNoite(k, p.xy);
@@ -152,7 +154,7 @@ const FRAG_BRILHO = /* glsl */ `
 varying vec3 vCor;
 void main() {
   vec2 d = gl_PointCoord - 0.5;
-  float a = exp(-dot(d, d) * 18.0) * 0.42;
+  float a = exp(-dot(d, d) * 16.0) * 0.55;
   gl_FragColor = vec4(vCor * a, a);
 }`
 
@@ -195,7 +197,7 @@ export class Pontos {
     this.obj.frustumCulled = false
     this.matBrilho = new THREE.ShaderMaterial({
       vertexShader: VERT_BRILHO, fragmentShader: FRAG_BRILHO, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { uT: this.mat.uniforms.uT, uEscala: this.mat.uniforms.uEscala, uPaleta: this.mat.uniforms.uPaleta, uNevoaDens: this.mat.uniforms.uNevoaDens, uNoite: this.mat.uniforms.uNoite, uHorda: this.mat.uniforms.uHorda, uNLuzes: this.mat.uniforms.uNLuzes, uLuzes: this.mat.uniforms.uLuzes, uBrilhoTam: { value: new THREE.Vector2(BRILHO[2][0], BRILHO[2][1]) } },
+      uniforms: { uT: this.mat.uniforms.uT, uEscala: this.mat.uniforms.uEscala, uPaleta: this.mat.uniforms.uPaleta, uNevoaDens: this.mat.uniforms.uNevoaDens, uDens: this.mat.uniforms.uDens, uNoite: this.mat.uniforms.uNoite, uHorda: this.mat.uniforms.uHorda, uNLuzes: this.mat.uniforms.uNLuzes, uLuzes: this.mat.uniforms.uLuzes, uBrilhoTam: { value: new THREE.Vector2(BRILHO[2][0], BRILHO[2][1]) } },
     })
     this.brilho = new THREE.Points(this.geo, this.matBrilho)
     this.brilho.frustumCulled = false

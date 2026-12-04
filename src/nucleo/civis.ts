@@ -143,8 +143,10 @@ function civilPanico(m: Mundo, i: number, c: number, decide: boolean, algum: boo
   }
   // atras do soldado: chega a 4 m e fica
   if (segue >= 0) {
+    // seguindo a tropa o civil nao cansa (a escolta vai no passo dele) e anda pelo menos 1,9 m/s
+    e.folego[i] = f
     const dx = e.x[segue] - e.x[i], dy = e.y[segue] - e.y[i]
-    if (dx * dx + dy * dy > 16) m.mover(i, dx, dy, vel, PASSA_CIVIL); else { e.vx[i] = 0; e.vy[i] = 0 }
+    if (dx * dx + dy * dy > 16) m.mover(i, dx, dy, Math.max(vel, 1.9), PASSA_CIVIL); else { e.vx[i] = 0; e.vy[i] = 0 }
     return
   }
   // foge

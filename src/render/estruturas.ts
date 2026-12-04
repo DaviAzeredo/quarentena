@@ -216,6 +216,7 @@ export class Estruturas {
       const m = new THREE.Mesh(new THREE.CircleGeometry(l.r, 40).rotateX(-Math.PI / 2), MAT_LUZ.clone())
       m.position.set(l.x, 0.5, -l.y)
       ;(m.material as THREE.ShaderMaterial).uniforms.uCor.value.set(l.ceu ? 0xffd9a0 : 0xe8f2ff)
+      ;(m.material as THREE.ShaderMaterial).uniforms.uForca.value = 0.12 + 0.6 * (1 - this.luzAgora)
       m.renderOrder = 4
       this.grupo.add(m); this.luzes.push(m)
       if (l.ceu) {
@@ -307,7 +308,9 @@ export class Estruturas {
   }
 
   /** noite (0) a dia (1): as luzes do chao acendem */
+  private luzAgora = 1
   noite(luz: number): void {
+    this.luzAgora = luz
     for (const l of this.luzes) (l.material as THREE.ShaderMaterial).uniforms.uForca.value = 0.12 + 0.6 * (1 - luz)
   }
 

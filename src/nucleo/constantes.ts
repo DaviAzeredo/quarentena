@@ -78,7 +78,7 @@ export const GUARNICOES: StatsGuarnicao[] = [
 
 export interface StatsZumbi { nome: string; hp: number; vel: number; degrausPorS: number; danoMuro: number; ataque: number; custo: number; descricao: string }
 export const MUTACOES: StatsZumbi[] = [
-  { nome: 'Comum', hp: 100, vel: 2.6, degrausPorS: 4, danoMuro: 4, ataque: 25, custo: 0, descricao: 'Persegue o alvo visivel mais perto.' },
+  { nome: 'Comum', hp: 100, vel: 2.9, degrausPorS: 4, danoMuro: 4, ataque: 25, custo: 0, descricao: 'Persegue o alvo visivel mais perto.' },
   { nome: 'Baiacu', hp: 1200, vel: 1.6, degrausPorS: 2.5, danoMuro: 24, ataque: 80, custo: 40, descricao: 'Muita vida e ataque. Arromba muro e barricada.' },
   { nome: 'Corredor', hp: 70, vel: 4.6, degrausPorS: 8, danoMuro: 3, ataque: 20, custo: 15, descricao: 'Rapido: alcanca quem foge.' },
   { nome: 'Estalador', hp: 160, vel: 3.8, degrausPorS: 6, danoMuro: 6, ataque: 45, custo: 30, descricao: 'Se esconde num predio e embosca quem passa. Invisivel ao exercito ate um soldado ou drone achar.' },

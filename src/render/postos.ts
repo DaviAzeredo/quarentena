@@ -149,6 +149,23 @@ export class Postos {
     for (const b of [...this.arrumado.keys()]) if (!porPredio.has(b)) this.arrumado.delete(b)
   }
 
+  /** tiro que sai da tripulacao de um posto passa a sair do cano do modelo (o rastro nasce no teto certo) */
+  origemDosTiros(ev: ArrayLike<number> & { [k: number]: number }): void {
+    if (!this.postos.size) return
+    for (let k = 0; k < ev.length;) {
+      if (ev[k] !== 1) { k += ev[k] === 2 || ev[k] === 5 || ev[k] === 3 || ev[k] === 4 || ev[k] === 6 ? 4 : ev.length; continue }
+      const x = ev[k + 1], y = ev[k + 2], z = ev[k + 3]
+      for (const p of this.postos.values()) {
+        const pos = p.raiz.position, dx = x - pos.x, dy = y + pos.z
+        if (dx * dx + dy * dy < 225 && Math.abs(z - pos.y) < 4) {
+          ev[k + 1] = pos.x; ev[k + 2] = -pos.z; ev[k + 3] = pos.y + 1.0 * p.raiz.scale.y
+          break
+        }
+      }
+      k += 7
+    }
+  }
+
   /** giro suave da parte que mira */
   animar(dt: number): void {
     for (const p of this.postos.values()) {

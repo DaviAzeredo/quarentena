@@ -33,7 +33,7 @@ const RAIO_CAMPO = 2 * 60 // custo: ~180 m de caminho
 export const SINAIS_KIT = 2
 /** civis em panico perto do esquadrao que o fazem escoltar ate a zona; passo da escolta (o civil cansado acompanha) */
 export const ESCOLTA_MIN = 5
-const VEL_ESCOLTA = 1.8
+const VEL_ESCOLTA = 1.5 // abaixo do civil seguindo (1,9): ninguem fica para tras
 /** zona mais longe que isto: nao escolta */
 export const ESCOLTA_MAX = 350
 /** outro esquadrao ja vai (ou ja luta) a menos disto do alvo: a patrulha procura outro */
