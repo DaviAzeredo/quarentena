@@ -7,6 +7,7 @@ import { pontoNoPoligono } from './geom.ts'
 import type { PredioInfo } from './grade.ts'
 import type { Mundo } from './mundo.ts'
 import { mistura } from './rng.ts'
+import { lugarNoPosto } from './postos.ts'
 
 const CAP_DEGRAU = 2 // pessoas por degrau: escada estreita vira gargalo
 const PASSA_INT = Uint8Array.from([0, 1])
@@ -355,9 +356,12 @@ function soldadoDentro(m: Mundo, it: Interior, b: number, i: number, zMax: numbe
   if (e.estado[i] === S_SUBINDO) {
     if (rumoNivel(m, it, b, i, nivel)) {
       const slot = gu ? gu.soldados.indexOf(i) : 0
-      const jn = it.janelas[(mistura(b * 977 + slot * 131) + slot) % it.janelas.length]
-      const dx = it.cx(jn) - e.x[i], dy = it.cy(jn) - e.y[i]
-      if (dx * dx + dy * dy < 0.25) e.estado[i] = S_POSTO
+      // posto fixo: a tripulacao vai ao ponto da borda do posto; o resto a uma janela
+      let tx: number, ty: number
+      if (gu && gu.borda && gu.predio === b && nivel === gu.andar) [tx, ty] = lugarNoPosto(m, gu, slot)
+      else { const jn = it.janelas[(mistura(b * 977 + slot * 131) + slot) % it.janelas.length]; tx = it.cx(jn); ty = it.cy(jn) }
+      const dx = tx - e.x[i], dy = ty - e.y[i]
+      if (dx * dx + dy * dy < 0.25) { e.estado[i] = S_POSTO; if (gu && gu.borda) { e.x[i] = tx; e.y[i] = ty } } // posto: cravado no ponto de tiro
       else moverLaje(m, it, i, dx, dy, VEL.soldado)
     }
   }

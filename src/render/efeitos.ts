@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { CORES_DONO } from './pontos.ts'
 import { DRONE } from '../nucleo/constantes.ts'
+import { COR_BOMBARDEIO, montarAeronave } from './aeronaves.ts'
 
 const MAX_TIROS = 3000
 const MAX_EXPL = 256
@@ -151,7 +152,7 @@ export class Efeitos {
       const dono = lista[k * 6 + 5]
       if (!f || f.tipo !== t) {
         if (f) this.aeronaves.remove(f.g)
-        f = { tipo: t, ...montarAeronave(t, t === 2 ? 0xff5533 : CORES_DONO[dono] ?? 0xffffff) }
+        f = { tipo: t, ...montarAeronave(t, t === 2 ? COR_BOMBARDEIO : CORES_DONO[dono] ?? 0xffffff) }
         this.formas[k] = f
         this.aeronaves.add(f.g)
       }
@@ -177,52 +178,4 @@ export class Efeitos {
     }
     for (let q = nd; q < this.varreduras.length; q++) this.varreduras[q].visible = false
   }
-}
-
-/*
- * Aeronaves com forma do que sao (antes era um cone: o helicoptero parecia aviao). Nariz em +z.
- * Escala acima do real para ler de longe: helicoptero ~16 m, aviao ~30 m, drone ~5 m.
- */
-const cinza = new THREE.MeshLambertMaterial({ color: 0x3a4048 }), escuro = new THREE.MeshLambertMaterial({ color: 0x1c2024 })
-const vidro = new THREE.MeshLambertMaterial({ color: 0x8fb8d8 }), lamina = new THREE.MeshLambertMaterial({ color: 0x15181b })
-function caixa(w: number, h: number, l: number, mat: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), mat); m.position.set(x, y, z); return m
-}
-function montarAeronave(t: number, cor: number): { g: THREE.Group; rotor: THREE.Object3D[] } {
-  const g = new THREE.Group(), rotor: THREE.Object3D[] = []
-  const pintura = new THREE.MeshLambertMaterial({ color: cor })
-  if (t === 0 || t === 1) {
-    // helicoptero: 0 de ataque (cor do dono, armas), 1 de resgate (maior, branco com faixa vermelha)
-    const resgate = t === 1, k = resgate ? 1.25 : 1
-    const corpo = resgate ? new THREE.MeshLambertMaterial({ color: 0xe8e8e8 }) : pintura
-    const fus = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), corpo); fus.scale.set(1.6 * k, 1.5 * k, 3.2 * k); g.add(fus)
-    const cab = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), vidro); cab.scale.set(1.3 * k, 1.1 * k, 1.4 * k); cab.position.set(0, 0.3 * k, 2.0 * k); cab.rotation.x = 0.5; g.add(cab)
-    g.add(caixa(0.5 * k, 0.5 * k, 6.5 * k, corpo, 0, 0.4 * k, -5.2 * k)) // cauda
-    g.add(caixa(0.2, 1.6 * k, 1.2 * k, corpo, 0, 1.1 * k, -8.2 * k)) // deriva
-    const rc = new THREE.Group(); rc.position.set(0.3, 1.2 * k, -8.3 * k); rc.rotation.z = Math.PI / 2
-    rc.add(caixa(0.12, 0.05, 2.4 * k, lamina)); rotor.push(rc); g.add(rc) // rotor de cauda
-    g.add(caixa(0.3, 0.6, 0.3, escuro, 0, 1.7 * k, 0)) // mastro
-    const rp = new THREE.Group(); rp.position.y = 2.05 * k
-    rp.add(caixa(16 * k, 0.08, 0.5, lamina), caixa(0.5, 0.08, 16 * k, lamina)); rotor.push(rp); g.add(rp) // rotor principal
-    for (const lado of [-1, 1]) { g.add(caixa(0.15, 0.15, 5 * k, escuro, lado * 1.3 * k, -1.7 * k, 0.3)); g.add(caixa(0.12, 0.9, 0.12, escuro, lado * 1.3 * k, -1.2 * k, 1.2)); g.add(caixa(0.12, 0.9, 0.12, escuro, lado * 1.3 * k, -1.2 * k, -0.8)) } // esquis
-    if (resgate) g.add(caixa(3.25 * k, 0.4, 2.0, new THREE.MeshLambertMaterial({ color: 0xd8282c }), 0, 0.2, 0.4))
-    else for (const lado of [-1, 1]) { g.add(caixa(1.6, 0.15, 0.5, escuro, lado * 1.8, -0.2, 0.3)); g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 1.6, 8).rotateX(Math.PI / 2).translate(lado * 2.5, -0.35, 0.4), escuro)) } // asas de arma e foguetes
-  } else if (t === 2) {
-    // aviao do bombardeio
-    const fus = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 0.7, 22, 12).rotateX(Math.PI / 2), cinza); g.add(fus)
-    const nariz = new THREE.Mesh(new THREE.ConeGeometry(1.1, 3, 12).rotateX(Math.PI / 2).translate(0, 0, 12.5), cinza); g.add(nariz)
-    g.add(caixa(26, 0.35, 4.5, cinza, 0, 0, 1)) // asas
-    g.add(caixa(9, 0.3, 2.2, cinza, 0, 0.3, -9.5)) // profundor
-    g.add(caixa(0.3, 3.2, 2.6, pintura, 0, 1.8, -9.8)) // deriva com a cor
-    for (const lado of [-1, 1]) g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 3.6, 10).rotateX(Math.PI / 2).translate(lado * 5.5, -0.7, 2.2), escuro)) // motores
-  } else {
-    // drone: X com quatro helices
-    g.add(caixa(0.9, 0.35, 0.9, pintura))
-    for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-      const braco = caixa(0.15, 0.12, 1.6, escuro, x * 0.55, 0, z * 0.55); braco.rotation.y = Math.atan2(x, z); g.add(braco)
-      const h = new THREE.Group(); h.position.set(x * 1.1, 0.2, z * 1.1); h.add(caixa(1.3, 0.04, 0.16, lamina)); rotor.push(h); g.add(h)
-    }
-    g.scale.setScalar(1.6)
-  }
-  return { g, rotor }
 }

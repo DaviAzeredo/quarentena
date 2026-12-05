@@ -39,8 +39,27 @@ const MAT_LUZ = new THREE.ShaderMaterial({
     void main(){ float r = length(vUv - 0.5) * 2.0; float a = (1.0 - smoothstep(0.55, 1.0, r)) * uForca; gl_FragColor = vec4(uCor * a, a); }`,
 })
 
-/** icone de classe: circulo escuro com a borda do dono e o simbolo; nivel em pontinhos */
-const SIMBOLO: Record<number, string> = { 0: '⛨', 1: '⌖', 2: '✹', 3: '⚙', 10: '⋀', 11: '✱', 12: 'C4', 13: '☀' }
+/**
+ * icone de classe no estilo do mapa militar: disco oliva escuro com a borda do dono e o simbolo
+ * desenhado em traco branco (infantaria = retangulo com X; sniper = mira; morteiro = seta com base;
+ * torreta = cano duplo); nivel em pontinhos.
+ */
+function simbolo(g: CanvasRenderingContext2D, tipo: number): void {
+  g.strokeStyle = g.fillStyle = tipo >= 10 ? '#ffd27a' : '#ffffff'
+  g.lineWidth = 4; g.lineCap = 'round'; g.lineJoin = 'round'
+  const seta = (x: number, y0: number, y1: number) => {
+    g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.moveTo(x - 6, y1 + 7); g.lineTo(x, y1); g.lineTo(x + 6, y1 + 7); g.stroke()
+  }
+  g.beginPath()
+  if (tipo === 0) { g.strokeRect(17, 21, 30, 22); g.moveTo(17, 21); g.lineTo(47, 43); g.moveTo(47, 21); g.lineTo(17, 43); g.stroke() }
+  else if (tipo === 1) { g.arc(32, 32, 11, 0, Math.PI * 2); g.moveTo(32, 14); g.lineTo(32, 24); g.moveTo(32, 40); g.lineTo(32, 50); g.moveTo(14, 32); g.lineTo(24, 32); g.moveTo(40, 32); g.lineTo(50, 32); g.stroke() }
+  else if (tipo === 2) { seta(32, 40, 16); g.beginPath(); g.arc(32, 45, 5, 0, Math.PI * 2); g.stroke() }
+  else if (tipo === 3) { seta(25, 46, 17); seta(39, 46, 17); g.beginPath(); g.moveTo(19, 46); g.lineTo(45, 46); g.stroke() }
+  else if (tipo === 10) { g.moveTo(14, 42); for (let k = 0; k < 5; k++) g.lineTo(18 + k * 8, k & 1 ? 42 : 24); g.lineTo(50, 42); g.stroke() }
+  else if (tipo === 11) { g.arc(32, 32, 8, 0, Math.PI * 2); g.fill(); g.beginPath(); for (const [a, b] of [[32, 15], [32, 49], [15, 32], [49, 32]]) { g.moveTo(32, 32); g.lineTo(a, b) } g.stroke() }
+  else if (tipo === 13) { g.arc(32, 42, 6, 0, Math.PI * 2); g.fill(); g.beginPath(); g.moveTo(32, 32); g.lineTo(32, 16); g.moveTo(27, 33); g.lineTo(18, 20); g.moveTo(37, 33); g.lineTo(46, 20); g.stroke() }
+  else { g.font = 'bold 22px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(tipo === 12 ? 'C4' : '?', 32, 33) }
+}
 const cacheIcone = new Map<string, THREE.SpriteMaterial>()
 function materialIcone(tipo: number, dono: number, nivel: number): THREE.SpriteMaterial {
   const chave = tipo + ':' + dono + ':' + nivel
@@ -50,12 +69,9 @@ function materialIcone(tipo: number, dono: number, nivel: number): THREE.SpriteM
   cv.width = cv.height = 64
   const g = cv.getContext('2d')!
   const cor = '#' + dono.toString(16).padStart(6, '0')
-  g.fillStyle = 'rgba(10,14,20,0.85)'; g.beginPath(); g.arc(32, 32, 27, 0, Math.PI * 2); g.fill()
+  g.fillStyle = 'rgba(30,36,24,0.88)'; g.beginPath(); g.arc(32, 32, 27, 0, Math.PI * 2); g.fill()
   g.lineWidth = 4; g.strokeStyle = cor; g.stroke()
-  g.fillStyle = tipo >= 10 ? '#ffd27a' : '#ffffff'
-  g.font = (tipo === 12 ? 'bold 22px' : 'bold 30px') + ' system-ui, sans-serif'
-  g.textAlign = 'center'; g.textBaseline = 'middle'
-  g.fillText(SIMBOLO[tipo] ?? '?', 32, 33)
+  simbolo(g, tipo)
   for (let k = 0; k < nivel; k++) { g.fillStyle = '#ffc93d'; g.beginPath(); g.arc(20 + k * 8, 56, 3, 0, Math.PI * 2); g.fill() }
   const tex = new THREE.CanvasTexture(cv)
   tex.colorSpace = THREE.SRGBColorSpace
@@ -173,7 +189,9 @@ export class Estruturas {
       if (!gu.ativa || gu.predio < 0) continue
       const p = g.predios[gu.predio]
       const sp = new THREE.Sprite(materialIcone(gu.tipo, CORES_DONO[gu.dono] ?? 0xffffff, gu.nivel))
-      sp.position.set(p.cx, p.andares * PE_DIREITO + 11, -p.cy) // acima do posto no teto
+      // um terco do caminho do centro ao posto: varios postos no teto nao se empilham e o icone nao tampa o modelo
+      const ix = Number.isFinite(gu.bx) ? p.cx + (gu.bx - p.cx) * 0.35 : p.cx, iy = Number.isFinite(gu.by) ? p.cy + (gu.by - p.cy) * 0.35 : p.cy
+      sp.position.set(ix, p.andares * PE_DIREITO + 11, -iy)
       sp.scale.set(0.045, 0.045, 1)
       this.icones.add(sp)
     }

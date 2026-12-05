@@ -29,7 +29,7 @@ export interface EstruturasSnapshot {
   versao: number
   zonas: { id: number; dono: number; pts: number[]; celulas: number[]; rompida: boolean }[]
   segmentos: { celulas: number[]; portao: boolean; zona: number }[]
-  guarnicoes: { id: number; predio: number; andar: number; tipo: number; dono: number; ativa: boolean; movel: boolean; nivel: number }[]
+  guarnicoes: { id: number; predio: number; andar: number; tipo: number; dono: number; ativa: boolean; movel: boolean; nivel: number; bx: number; by: number }[]
   holds: { x: number; y: number; rExt: number; rInt: number; dono: number }[]
   corredores: { pts: number[]; dono: number }[]
   focos: { x: number; y: number; dono: number; oculto: boolean }[]
@@ -78,6 +78,8 @@ export interface Unidade {
   precoNivel: number; reembolso: number; precoPente: number
   /** onde o posto esta mirando (zumbi da mira do primeiro soldado); NaN sem alvo */
   alvoX: number; alvoY: number
+  /** posto fixo: ponto da borda do teto (onde atira) e frente para fora; NaN nos outros */
+  bordaX: number; bordaY: number; frenteX: number; frenteY: number
 }
 
 export class Simulacao {
@@ -333,6 +335,7 @@ export class Simulacao {
       cadencia: st.cadencia * NIVEL.cadencia[nv], alcance: Math.round((st.alcanceBase + st.alcancePorM * (z + 1.5)) * NIVEL.alcance[nv]),
       area: st.area, fogo: gu.fogo, precoNivel: precoNivel(m, gu), reembolso: valorReembolso(m, gu), precoPente: precoPente(m, gu),
       alvoX, alvoY,
+      bordaX: gu.borda ? gu.borda.x : NaN, bordaY: gu.borda ? gu.borda.y : NaN, frenteX: gu.borda ? gu.borda.nx : NaN, frenteY: gu.borda ? gu.borda.ny : NaN,
     }
   }
 
@@ -350,7 +353,7 @@ export class Simulacao {
       versao: m.versaoEstruturas,
       zonas: m.zonas.map((z) => ({ id: z.id, dono: z.dono, pts: z.pts, celulas: z.celulas, rompida: z.rompida })),
       segmentos: m.segmentos.map((s) => ({ celulas: s.celulas, portao: s.portao, zona: s.zona })),
-      guarnicoes: m.guarnicoes.map((g) => ({ id: g.id, predio: g.predio, andar: g.andar, tipo: g.tipo, dono: g.dono, ativa: g.ativa, movel: g.movel, nivel: g.nivel })),
+      guarnicoes: m.guarnicoes.map((g) => ({ id: g.id, predio: g.predio, andar: g.andar, tipo: g.tipo, dono: g.dono, ativa: g.ativa, movel: g.movel, nivel: g.nivel, bx: g.borda ? g.borda.x : NaN, by: g.borda ? g.borda.y : NaN })),
       holds: m.holds.map((h) => ({ x: h.x, y: h.y, rExt: h.rExt, rInt: h.rInt, dono: h.dono })),
       corredores: m.corredores.map((c) => ({ pts: c.pts, dono: c.dono })),
       focos: m.focos.map((f) => ({ ...f })),

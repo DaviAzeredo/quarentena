@@ -13,6 +13,7 @@ import { Influencia, Setores } from './setores.ts'
 import { ComandoHorda } from './comandoHorda.ts'
 import { ComandoExercito } from './comandoExercito.ts'
 import type { Interior } from './predios.ts'
+import type { Borda } from './postos.ts'
 import { EM_CASA, povoarPredios, totalMoradores } from './moradores.ts'
 import { Memoria } from './aprendizado.ts'
 import { Reconhecimento } from './reconhecimento.ts'
@@ -80,6 +81,8 @@ export interface Guarnicao {
   sinais: number; reabastecer: number; escolta: number
   /** postura noturna aprendida em teste: braco, passo do fim da tentativa (0 = nenhuma), abates e soldados no inicio */
   postura: number; posturaAte: number; posturaAbates: number; posturaN: number
+  /** posto fixo: ponto da borda do teto onde a tripulacao fica e atira, e a frente (normal para fora) */
+  borda?: Borda
 }
 export interface Hold { id: number; dono: number; x: number; y: number; rExt: number; rInt: number }
 export interface Corredor { id: number; dono: number; pts: number[] }

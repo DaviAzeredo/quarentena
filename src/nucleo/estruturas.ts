@@ -6,6 +6,7 @@ import { poligonoSimples, pontoNoPoligono } from './geom.ts'
 import { FASE_COMBATE, FASE_PREP, TIME_EXERCITO, type Guarnicao, type Mundo, type Segmento, type Zona } from './mundo.ts'
 import { Q_ABRIGANDO, andarDaVez, ehMovel, novoEsquadrao } from './esquadroes.ts'
 import { interiorDe, posicionarNoNivel, soldadoEntra } from './predios.ts'
+import { escolherBorda, lugarNoPosto } from './postos.ts'
 
 function cobrar(m: Mundo, j: number, valor: number): boolean {
   const jog = m.jogadores[j]
@@ -253,6 +254,7 @@ export function criarGuarnicao(m: Mundo, j: number, p: number, tipo: number, niv
     nivel: 1, investido: st.custo, fogo: 0, fx: 0, fy: 0, campoVer: -1, cheio: 0, origem: 1, proxPatrulha: 0, limpar: 0, limpaDesde: 0, abortos: 0, limpezas: 0, patrulha: 0, dMelhor: Infinity, tMelhor: 0, tiros: 0, abates: 0, sinais: 0, reabastecer: 0, escolta: 0, postura: 0, posturaAte: 0, posturaAbates: 0, posturaN: 0,
   }
   if (!gu.movel) m.guarnicoes.push(gu)
+  if (!gu.movel) gu.borda = escolherBorda(m, p, gu)
   else if (!emPrep) gu.modo = Q_ABRIGANDO
   const g = m.grade
   for (let k = 0; k < st.soldados; k++) {
@@ -266,6 +268,8 @@ export function criarGuarnicao(m: Mundo, j: number, p: number, tipo: number, niv
     m.e.folego[i] = meu
     if (emPrep) { posicionarNoNivel(m, i, p, meu, gu.soldados.length - 1 + m.guarnicaoDe[p]); m.e.estado[i] = S_POSTO }
     else { m.celDe[i] = c; soldadoEntra(m, i, p); m.e.estado[i] = S_SUBINDO }
+    // posto fixo: a tripulacao ja comeca no ponto da borda do teto
+    if (emPrep && gu.borda) [m.e.x[i], m.e.y[i]] = lugarNoPosto(m, gu, k)
     m.nSoldados++
   }
   gu.cheio = gu.soldados.length
