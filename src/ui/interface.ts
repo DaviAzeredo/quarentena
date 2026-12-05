@@ -227,12 +227,24 @@ export class Interface {
     this.comando.querySelectorAll('.cam')[2].classList.toggle('on', this.camIcones)
   }
 
+  /** tela de toque: sem dica de teclado ([Esc], [1]...) */
+  private readonly toqueSo = matchMedia('(hover: none) and (pointer: coarse)').matches
+  private get esc(): string { return this.toqueSo ? '' : '[Esc] ' }
+  private menuAberto = false
+
   private menuRapido(): void {
-    this.mostrarPainel(`<h3>PARTIDA</h3>
+    // o mesmo botao abre e fecha
+    if (this.menuAberto && !this.painel.classList.contains('oculto')) { this.menuAberto = false; this.fecharPainel(); return }
+    this.menuAberto = true
+    const ajuda = this.toqueSo
+      ? 'Arraste: mover · pinça: zoom · 2 dedos na vertical: inclinar · toque: inspecionar.'
+      : 'Arraste: mover · roda: zoom · toque: inspecionar.<br>Teclado: atalhos entre colchetes · Espaço pausa · Esc volta a Ver.'
+    this.mostrarPainel(`<div class="i-topo"><h3>PARTIDA</h3><button data-a="fechar" class="fecha">✕</button></div>
       <button data-a="tela">Tela cheia</button>
       <button data-a="sair" class="perigo">Sair para o menu</button>
-      <p class="mini">Mapa: © OpenStreetMap contributors (ODbL) quando real.<br>Arraste: mover · pinça: zoom · 2 dedos na vertical: inclinar · toque: inspecionar.<br>Teclado: atalhos entre colchetes · Espaço pausa · Esc volta a Ver.</p>`,
-      { tela: () => document.documentElement.requestFullscreen?.().catch(() => {}), sair: () => this.aoSair() })
+      <button data-a="fechar">Voltar ao jogo</button>
+      <p class="mini">Mapa: © OpenStreetMap contributors (ODbL) quando real.<br>${ajuda}</p>`,
+      { tela: () => document.documentElement.requestFullscreen?.().catch(() => {}), sair: () => this.aoSair(), fechar: () => { this.menuAberto = false; this.fecharPainel() } })
   }
 
   private tecla(ev: KeyboardEvent): void {
@@ -341,7 +353,7 @@ export class Interface {
   }
 
   private dica(html: string): void {
-    this.mostrarPainel(`<p>${html}</p><button data-a="ok">[Esc] Cancelar</button>`, { ok: () => this.escolher('ver') })
+    this.mostrarPainel(`<p>${html}</p><button data-a="ok">${this.esc}Cancelar</button>`, { ok: () => this.escolher('ver') })
   }
 
   private painelUnidade(tipo: number): void {
@@ -350,7 +362,7 @@ export class Interface {
       ? 'Toque na rua: desembarca um esquadrão de 8 que patrulha, caça a horda e evacua prédios. Toque num prédio: a guarnição se espalha entre térreo e teto, recua para cima se invadirem e retoma.'
       : 'Posto fixo: toque num prédio e ele é montado no teto (mais alto = mais alcance). Não se move.'
     this.mostrarPainel(`<p><b>${NOME_UNIDADE[tipo]}</b> ${$(st.custo)} · ${tipo === 0 ? 8 : st.soldados} soldados — ${ondas}</p>
-      <table>${this.linhasStats(tipo, 1)}</table><button data-a="ok">[Esc] Cancelar</button>`, { ok: () => this.escolher('ver') })
+      <table>${this.linhasStats(tipo, 1)}</table><button data-a="ok">${this.esc}Cancelar</button>`, { ok: () => this.escolher('ver') })
   }
 
   private painelHold(): void {
@@ -358,7 +370,7 @@ export class Interface {
     this.mostrarPainel(`<p><b>Ponto de contenção</b> — o anel externo atrai civis, o interno os segura. Toque na rua.</p>
       <label>Raio <b class="rh">${r} m</b> <input type="range" min="${HOLD.min}" max="${HOLD.max}" value="${r}" class="raio"></label>
       <p class="mini">Custo: <b class="ch">${$(Math.round((CUSTO.hold * r) / HOLD.padrao))}</b> ($${Math.round(CUSTO.hold / HOLD.padrao)} por metro de raio)</p>
-      <button data-a="ok">[Esc] Cancelar</button>`, { ok: () => this.escolher('ver') })
+      <button data-a="ok">${this.esc}Cancelar</button>`, { ok: () => this.escolher('ver') })
     const inp = this.painel.querySelector('.raio') as HTMLInputElement
     inp.oninput = () => {
       this.raioHold = Number(inp.value)
@@ -440,7 +452,7 @@ export class Interface {
       info = `${n} cantos · ${Math.round(a).toLocaleString('pt-BR')} m² (${cel} células) ${a > LIMITE.areaZona ? '<b class="ruim">(grande demais)</b>' : ''}<br>custo ≈ <b>${$(custo)}</b> · ${$(custo / cel).replace(',', '.')}/célula`
     }
     this.mostrarPainel(`<p><b>Zona segura</b> — ${info}</p><div class="linha">
-      <button data-a="fechar" ${n < 3 ? 'disabled' : ''}>Erguer muro</button><button data-a="desfazer">Desfazer</button><button data-a="cancelar">[Esc] Cancelar</button></div>
+      <button data-a="fechar" ${n < 3 ? 'disabled' : ''}>Erguer muro</button><button data-a="desfazer">Desfazer</button><button data-a="cancelar">${this.esc}Cancelar</button></div>
       <p class="mini">Dentro: civis salvos e recarga infinita para a tropa. Máx ${LIMITE.areaZona.toLocaleString('pt-BR')} m², ${LIMITE.zonasPorJogador} zonas.</p>`, {
       fechar: () => { this.saida('zona', this.pts.slice()); this.pts = []; this.jogo.limparPrevia(); this.painelZona() },
       desfazer: () => { this.pts.splice(-2); this.jogo.mostrarPrevia(this.pts, this.pts.length >= 6, 0x3d8bff); this.painelZona() },

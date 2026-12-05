@@ -1,6 +1,8 @@
 /**
  * Picos de passo (travadas): conta passos acima de 60 e de 100 ms depois do aquecimento do JIT.
  *   node --experimental-strip-types ferramentas/picos.ts [mapa=zonasul] [pop=50000] [passos=900]
+ * Padrao: estresse (40% da populacao vira zumbi no inicio, espalhado). SURTO=1: surto normal a
+ * partir dos focos do mapa (10 por foco), como numa partida.
  * Pico de 100-500 ms costuma ser desotimizacao do V8 numa funcao gigante (ramo raro rodando pela
  * primeira vez): confira com --trace-deopt. Rode varias vezes: o tempo do JIT varia entre rodadas.
  */
@@ -10,10 +12,10 @@ import { TIME_EXERCITO } from '../src/nucleo/mundo.ts'
 
 const nome = process.argv[2] ?? 'zonasul', pop = Number(process.argv[3] ?? 50000), N = Number(process.argv[4] ?? 900)
 const mapa = JSON.parse(readFileSync(new URL(`../public/mapas/${nome}.json`, import.meta.url), 'utf8'))
-const s = new Simulacao(mapa, { semente: 1, populacao: pop, jogadores: [{ time: TIME_EXERCITO, humano: false }], zumbisPorFoco: 300 })
+const s = new Simulacao(mapa, { semente: 1, populacao: pop, jogadores: [{ time: TIME_EXERCITO, humano: false }], zumbisPorFoco: process.env.SURTO === '1' ? 10 : 300, aprender: process.env.APRENDER !== '0', comandante: process.env.COMANDANTE === '0' ? false : undefined })
 const m = s.m
 s.tick([{ j: 0, k: 'pronto', a: [] }])
-for (let i = 0; i < m.e.hi; i++) if (m.e.tipo[i] === 1 && (i * 2654435761 >>> 0) % 1000 < 400) m.infectar(i, -1)
+if (process.env.SURTO !== '1') for (let i = 0; i < m.e.hi; i++) if (m.e.tipo[i] === 1 && (i * 2654435761 >>> 0) % 1000 < 400) m.infectar(i, -1)
 m.contarPopulacao()
 const t: number[] = [], picos: string[] = []
 for (let k = 0; k < N; k++) {

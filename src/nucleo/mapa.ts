@@ -4,6 +4,8 @@ import { seno } from './trig.ts'
 /** Mapa compacto: o que o OSM (ou o gerador) entrega. Tudo em metros, origem no canto sudoeste. */
 export interface PredioMapa { pts: number[]; andares: number }
 export interface LinhaMapa { pts: number[]; largura: number }
+/** ponte: uma travessia (as duas pistas e os trechos dela) cai inteira; `partes` sao as outras linhas da mesma ponte */
+export interface PonteMapa extends LinhaMapa { partes?: LinhaMapa[] }
 export interface RuaMapa extends LinhaMapa { tipo: number } // 0 local, 1 coletora, 2 avenida
 export interface AguaRaster { cel: number; w: number; h: number; rle: number[] } // rle: [n_seco, n_agua, n_seco, ...]
 
@@ -16,7 +18,9 @@ export interface MapaCompacto {
   ruas: RuaMapa[]
   agua: number[][] // poligonos
   rios: LinhaMapa[]
-  pontes: LinhaMapa[]
+  pontes: PonteMapa[]
+  /** travessia curta sobre agua que nao e ponte de jogo (o mapa tem no maximo 20 pontes): rua comum, nao cai */
+  aterros?: LinhaMapa[]
   aguaRaster?: AguaRaster
   verde?: number[][] // parques, praca, mata (so visual)
   areia?: number[][] // praia (so visual)

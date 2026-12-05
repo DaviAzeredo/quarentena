@@ -133,12 +133,14 @@ export function entrarPredio(m: Mundo, i: number, b: number): void {
 /** algum civil ou soldado na rua a ~12 m das portas do predio? */
 function alvoNaPorta(m: Mundo, b: number): boolean {
   const g = m.grade, W = g.W, H = g.H, cab = m.hashAlvo.cabeca
+  // bote: 12 m; a horda que aprende que a emboscada noturna rende salta de mais longe no escuro (ate 24 m)
+  const r = m.mem ? m.mem.raioBote() : 4
   for (const c of g.predios[b].portas) {
     const cx = c % W, cy = (c - cx) / W
-    for (let dy = -4; dy <= 4; dy++) {
+    for (let dy = -r; dy <= r; dy++) {
       const ny = cy + dy
       if (ny < 0 || ny >= H) continue
-      for (let dx = -4; dx <= 4; dx++) {
+      for (let dx = -r; dx <= r; dx++) {
         const nx = cx + dx
         if (nx < 0 || nx >= W) continue
         const n = ny * W + nx
@@ -269,6 +271,9 @@ function nivelDe(m: Mundo, j: number): number {
   return m.e.degrau[j] > 9 ? m.e.andar[j] + 1 : m.e.andar[j]
 }
 
+/** a tropa dentro do predio conta como sabido o andar visto nos ultimos 10 s */
+const FRESCO_TROPA_S = 10
+
 let alvos = new Int32Array(256)
 
 /** todos os interiores com gente: civis se escondem, soldados sobem, zumbis caçam */
@@ -284,8 +289,14 @@ export function passoInteriores(m: Mundo): void {
     // nivel mais baixo com zumbi (civis fogem para cima dele)
     let zMin = 99999, zMax = -1
     if (temZumbi) for (let k = a; k < z; k++) { const j = itens[k]; if (e.tipo[j] === T_ZUMBI) { const n = e.andar[j]; if (n < zMin) zMin = n; if (n > zMax) zMax = n } }
-    // tropa no predio: com o dobro dos zumbis, desce e retoma; senao recua para acima do zumbi mais alto
-    const retoma = !temZumbi || m.ocSold[b] >= 2 * m.ocZumb[b]
+    // tropa no predio: com o dobro dos zumbis, desce e retoma; senao recua para acima do zumbi mais alto.
+    // A tropa so sabe do andar onde ha soldado (ou do que o drone viu): le o catalogo do exercito, nao a ocupacao
+    let retoma = true, zMaxSabido = -1
+    if (m.ocSold[b] > 0) {
+      const desde = m.passo - m.emPassos(FRESCO_TROPA_S), kz = m.rec.conhecidos(b, desde)
+      retoma = kz === 0 || m.ocSold[b] >= 2 * kz
+      zMaxSabido = m.rec.andarMaisAlto(b, desde)
+    }
     const resgateVindo = m.aeronaves.length > 0 && m.aeronaves.some((av) => av.tipo === 'resgate' && av.predio === b && av.fase <= 1)
     let nAlvos = 0
     if (temZumbi) for (let k = a; k < z; k++) { const j = itens[k]; const t = e.tipo[j]; if (t === T_CIVIL || t === T_SOLDADO) alvos[nAlvos++] = j }
@@ -294,7 +305,7 @@ export function passoInteriores(m: Mundo): void {
       // corpo por tipo em funcao propria: ramo raro que roda pela primeira vez desotimiza so ela, nao o laco
       const i = itens[k], t = e.tipo[i]
       if (t === T_CIVIL) civilDentro(m, it, b, i, temZumbi, zMin, resgateVindo)
-      else if (t === T_SOLDADO) soldadoDentro(m, it, b, i, temZumbi, zMin, zMax, retoma)
+      else if (t === T_SOLDADO) soldadoDentro(m, it, b, i, zMaxSabido, retoma)
       else if (t === T_ZUMBI) zumbiDentro(m, it, b, i, nAlvos)
     }
   }
@@ -320,14 +331,15 @@ function civilDentro(m: Mundo, it: Interior, b: number, i: number, temZumbi: boo
 }
 
 /** soldado no predio: andar da guarnicao, recua acima da invasao, retoma com o dobro, sai com o esquadrao */
-function soldadoDentro(m: Mundo, it: Interior, b: number, i: number, temZumbi: boolean, zMin: number, zMax: number, retoma: boolean): void {
+function soldadoDentro(m: Mundo, it: Interior, b: number, i: number, zMax: number, retoma: boolean): void {
   const e = m.e
   const gu = m.guarnicoes.find((gg) => gg.id === e.alvo[i])
   // o andar dele: esquadrao posto no predio espalhado (folego guarda o andar); o resto no andar da guarnicao
   const base = gu ? (gu.movel && gu.origem === 1 ? Math.min(it.F, e.folego[i]) : gu.andar) : 0
-  // limpando: vai ao andar do zumbi mais baixo (e desce quando acabou)
+  // limpando: varre andar por andar (gu.andar: o mais baixo ainda nao visto vazio, do catalogo do
+  // exercito); nao sabe onde esta o zumbi antes de pisar no andar
   const limpa = !!gu && gu.movel && gu.limpar === 1
-  const nivel = limpa ? (temZumbi ? zMin : 0) : retoma || base > zMax ? base : Math.min(it.F, zMax + 1)
+  const nivel = limpa ? Math.min(it.F, gu.andar) : retoma || base > zMax ? base : Math.min(it.F, zMax + 1)
   // alvo mudou depois de postado: volta a andar
   if (e.estado[i] === S_POSTO && e.degrau[i] === 0 && e.andar[i] !== nivel) e.estado[i] = S_SUBINDO
   if (gu && gu.movel && gu.modo === 6) {
@@ -400,7 +412,7 @@ function zumbiDentro(m: Mundo, it: Interior, b: number, i: number, nAlvos: numbe
   if (mesmo || escadaJunto) {
     const dx = e.x[melhor] - e.x[i], dy = e.y[melhor] - e.y[i], dz = e.z[melhor] - e.z[i]
     if (dx * dx + dy * dy + dz * dz < 0.9) {
-      m.infPor[e.sub[i]]++
+      m.mordeu(e.sub[i])
       if (e.tipo[melhor] === T_CIVIL) m.infectar(melhor, e.dono[i])
       else { const hp = e.hp[melhor] - MUTACOES[e.sub[i]].ataque; if (hp <= 0) m.infectar(melhor, e.dono[i]); else e.hp[melhor] = hp; e.timer[i] = 2 }
       return

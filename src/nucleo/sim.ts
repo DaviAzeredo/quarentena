@@ -1,5 +1,5 @@
-import { ARMADILHAS, C_ABRIGADO, C_CALMO, C_HOLD, C_PANICO, C_SALVO, CEL, DT, GUARNICOES, M_ESTALADOR, NIVEL, PASSOS_POR_S, PE_DIREITO, RENDA, U_DANO, Z_EMBOSCADA, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI } from './constantes.ts'
-import { atualizarCampos } from './campos.ts'
+import { ARMADILHAS, C_ABRIGADO, C_CALMO, C_HOLD, C_PANICO, C_SALVO, CEL, DT, GUARNICOES, M_ESTALADOR, NIVEL, OCULTO_EXERCITO, PASSOS_POR_S, PE_DIREITO, RENDA, U_DANO, Z_EMBOSCADA, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI } from './constantes.ts'
+import { atualizarCampos, sincronizarGrossa } from './campos.ts'
 import { passoCivis } from './civis.ts'
 import { passoZumbis } from './zumbis.ts'
 import { criarEsquadrao, moverEsquadrao, passoEsquadroes } from './esquadroes.ts'
@@ -22,7 +22,8 @@ import { HashEspacial } from './hash.ts'
 export interface Comando { j: number; k: string; a: number[] }
 
 const VELOCIDADES = [0, 1, 2, 4, 8]
-const DURACAO_MAX_S = 1800
+/** 60 min: tres noites (a primeira ensina, as outras duas usam o que se aprendeu) */
+export const DURACAO_MAX_S = 3600
 
 export interface EstruturasSnapshot {
   versao: number
@@ -168,9 +169,13 @@ export class Simulacao {
     }
     HashEspacial.construirPar(m.hash, m.hashAlvo, celDe, e.hi, tp, 1 << T_ZUMBI, (1 << T_CIVIL) | (1 << T_SOLDADO))
     m.contarOcupacao()
+    m.rec.atualizar(m)
+    if (m.mem) m.mem.atualizar(m, luzDoDia(m))
     atualizarCampos(m)
     passoMoradores(m)
     passoCivis(m)
+    // comandantes: planejam (fatiado) e conduzem as ordens; antes dos zumbis, que leem as ordens
+    if (m.cmdHorda || m.cmdExercito) { sincronizarGrossa(m); if (m.cmdHorda) m.cmdHorda.passo(m); if (m.cmdExercito) m.cmdExercito.passo(m) }
     passoZumbis(m)
     passoEsquadroes(m)
     passoInteriores(m)
@@ -240,6 +245,9 @@ export class Simulacao {
     for (let b = 0; b < m.moradores.length; b++) if (m.moradores[b] || m.trancaHp[b]) { mix(b); mix(m.moradores[b]); mix(m.fugindo[b]); mix(m.evacuando[b]); mix(m.trancaHp[b]) }
     for (const j of m.jogadores) for (const v of j.melhorias) mix(v)
     mix(m.luzes.length)
+    if (m.mem) m.mem.assinar(mix)
+    if (m.cmdHorda) { mix(m.cmdHorda.ondas); mix(m.cmdHorda.planosEscolhidos.length) }
+    if (m.cmdExercito) { mix(m.cmdExercito.pontesDerrubadas); mix(m.cmdExercito.planosEscolhidos.length) }
     mix(m.passo); mix(m.tick); mix(m.infectados); mix(m.zumbisMortos)
     return h >>> 0
   }
@@ -247,13 +255,18 @@ export class Simulacao {
   // ------------------- saida para o render -------------------
 
   escreverPosicoes(pos: Int16Array, cor: Uint8Array): number {
-    const e = this.m.e, n = e.hi
+    const m = this.m, e = m.e, n = e.hi, rec = m.rec, agora = m.passo - 2
     for (let i = 0; i < n; i++) {
       const t = e.tipo[i]
       if (t === T_VAZIO) { cor[i] = 0; continue }
       pos[i * 3] = Math.round(e.x[i] * 4); pos[i * 3 + 1] = Math.round(e.y[i] * 4); pos[i * 3 + 2] = Math.round(e.z[i] * 4)
       if (t === T_CIVIL) { const s = e.estado[i]; cor[i] = s === C_CALMO ? 1 : s === C_PANICO ? 2 : s === C_ABRIGADO ? 4 : 3 }
-      else if (t === T_ZUMBI) cor[i] = e.sub[i] === M_ESTALADOR && e.estado[i] === Z_EMBOSCADA && e.folego[i] === 0 ? 12 : 8 + e.sub[i]
+      else if (t === T_ZUMBI) {
+        cor[i] = e.sub[i] === M_ESTALADOR && e.estado[i] === Z_EMBOSCADA && e.folego[i] === 0 ? 12 : 8 + e.sub[i]
+        // dentro de predio, num andar sem soldado nem drone agora: o exercito nao ve (a horda ve)
+        const b = e.camada[i]
+        if (b >= 0 && rec.andar(b, Math.min(e.andar[i], rec.base[b + 1] - rec.base[b] - 1), agora) < 0) cor[i] |= OCULTO_EXERCITO
+      }
       else if (t === T_SOLDADO) cor[i] = 16 + Math.max(0, e.dono[i]) * 4 + e.sub[i]
     }
     return n

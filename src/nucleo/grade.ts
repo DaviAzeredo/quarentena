@@ -17,14 +17,19 @@ export class Grade {
   readonly W: number
   readonly H: number
   readonly tipo: Uint8Array
-  readonly predio: Int32Array // celula de predio -> id
-  readonly portaDe: Int32Array // celula de rua que e porta -> id do predio
+  // celula de predio -> id; celula de rua que e porta -> id do predio. Int16 quando cabe (ate 32 mil
+  // predios): no mapa das ilhas (6,7 milhoes de celulas) cada Int32 desses custava 27 MB
+  readonly predio: Int16Array | Int32Array
+  readonly portaDe: Int16Array | Int32Array
   readonly zona: Int16Array // 0 = fora; k = zona k-1
   readonly seg: Int32Array // celula de muro/portao -> segmento
   readonly corrX: Int8Array // seta de corredor (direcao * 100)
   readonly corrY: Int8Array
   /** celula de ponte -> indice da ponte em mapa.pontes (-1); ponte caida volta a ser agua */
   readonly ponte: Int16Array
+  /** celulas que mudaram de tipo desde a ultima leitura (so no mapa muito grande: a grade grossa refaz so esses blocos) */
+  mudancas: number[] | null = null
+  mudou(c: number): void { if (this.mudancas) this.mudancas.push(c) }
   nPontes = 0
   readonly predios: PredioInfo[] = []
   versao = 0
@@ -36,8 +41,9 @@ export class Grade {
     this.H = Math.ceil(mapa.altura / CEL)
     const n = this.W * this.H
     this.tipo = new Uint8Array(n)
-    this.predio = new Int32Array(n).fill(-1)
-    this.portaDe = new Int32Array(n).fill(-1)
+    const cabe16 = mapa.predios.length < 32767
+    this.predio = (cabe16 ? new Int16Array(n) : new Int32Array(n)).fill(-1)
+    this.portaDe = (cabe16 ? new Int16Array(n) : new Int32Array(n)).fill(-1)
     this.zona = new Int16Array(n)
     this.seg = new Int32Array(n).fill(-1)
     this.corrX = new Int8Array(n)
@@ -124,7 +130,12 @@ export class Grade {
     }
     for (const p of m.agua) this.poligono(p, agua)
     for (const l of m.rios) this.linha(l.pts, l.largura, agua)
-    m.pontes.forEach((l, k) => this.linha(l.pts, l.largura, (c) => { if (this.tipo[c] === G_AGUA) { this.tipo[c] = G_LIVRE; this.ponte[c] = k } }))
+    for (const l of m.aterros ?? []) this.linha(l.pts, l.largura, (c) => { if (this.tipo[c] === G_AGUA) this.tipo[c] = G_LIVRE })
+    m.pontes.forEach((l, k) => {
+      const f = (c: number) => { if (this.tipo[c] === G_AGUA) { this.tipo[c] = G_LIVRE; this.ponte[c] = k } }
+      this.linha(l.pts, l.largura, f)
+      for (const p of l.partes ?? []) this.linha(p.pts, p.largura, f)
+    })
     this.nPontes = m.pontes.length
 
     m.predios.forEach((p, id) => {

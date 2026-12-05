@@ -27,6 +27,7 @@ export const Z_CACANDO = 1
 export const Z_CERCO = 2 // batendo em muro, portao ou porta
 export const Z_CONVOCADO = 3 // grito
 export const Z_EMBOSCADA = 4 // estalador escondido num predio
+export const Z_ORDEM = 5 // seguindo a ordem do comandante da horda (decide a cada 4 passos, como o cerco)
 
 // estados do soldado
 export const S_SUBINDO = 0
@@ -70,7 +71,7 @@ export interface StatsGuarnicao {
 }
 
 export const GUARNICOES: StatsGuarnicao[] = [
-  { nome: 'Infantaria', soldados: 4, custo: 800, alcanceBase: 32, alcancePorM: 0.9, alcanceMin: 0, cadencia: 1.6, dano: 45, acerto: 0.55, pente: 30, pentes: 6, recarga: 2.5, area: 0 },
+  { nome: 'Infantaria', soldados: 4, custo: 800, alcanceBase: 32, alcancePorM: 0.9, alcanceMin: 0, cadencia: 1.2, dano: 45, acerto: 0.55, pente: 30, pentes: 6, recarga: 2.5, area: 0 },
   { nome: 'Sniper', soldados: 1, custo: 1000, alcanceBase: 70, alcancePorM: 2.2, alcanceMin: 0, cadencia: 0.6, dano: 400, acerto: 0.92, pente: 5, pentes: 6, recarga: 3, area: 0 },
   { nome: 'Morteiro', soldados: 2, custo: 1500, alcanceBase: 110, alcancePorM: 1, alcanceMin: 18, cadencia: 0.2, dano: 220, acerto: 1, pente: 4, pentes: 3, recarga: 5, area: 7 },
   { nome: 'Torreta', soldados: 2, custo: 1200, alcanceBase: 28, alcancePorM: 0.6, alcanceMin: 0, cadencia: 7, dano: 30, acerto: 0.45, pente: 100, pentes: 4, recarga: 4, area: 0 },
@@ -89,6 +90,9 @@ export const VEL = {
   civilPanicoMax: 3.2,
   civilPanicoMin: 1.7,
   soldado: 2.6,
+  /** esquadrao na rua: andando enquanto atira (o comum, a 2,6, alcanca) e correndo sem atirar (escapa do comum, nao do corredor) */
+  soldadoAtirando: 1.3,
+  soldadoCorrendo: 3.6,
   degrausCivil: 5,
   degrausSoldado: 6,
 }
@@ -216,3 +220,9 @@ export const U_PENTES = 1
 export const U_NOITE = 2
 export const U_ENGENHARIA = 3
 export const U_LOGISTICA = 4
+
+/** celulas a partir das quais o mapa e "muito grande": perigo, alvo e atrator na grade grossa (6 m), agenda e mascaras mais economicas */
+export const MAPA_MUITO_GRANDE = 3000000
+
+/** bit na cor do ponto: zumbi dentro de predio que o exercito nao ve agora (o cliente do exercito apaga; a horda ve) */
+export const OCULTO_EXERCITO = 0x80

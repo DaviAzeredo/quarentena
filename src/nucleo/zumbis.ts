@@ -1,10 +1,11 @@
-import { C_PANICO, CAMPO, DT, G_MURO, G_PORTAO, INF, M_BAIACU, M_COMUM, M_CORREDOR, M_ESTALADOR, MUTACOES, T_CIVIL, T_SOLDADO, T_ZUMBI, Z_CACANDO, Z_CERCO, Z_CONVOCADO, Z_EMBOSCADA, Z_VAGANDO } from './constantes.ts'
+import { C_PANICO, CAMPO, DT, G_MURO, G_PORTAO, INF, M_BAIACU, M_COMUM, M_CORREDOR, M_ESTALADOR, MUTACOES, T_CIVIL, T_SOLDADO, T_ZUMBI, Z_CACANDO, Z_CERCO, Z_CONVOCADO, Z_EMBOSCADA, Z_ORDEM, Z_VAGANDO } from './constantes.ts'
 import { descer } from './campo.ts'
 import { PASSA_ZUMBI, type Mundo } from './mundo.ts'
 import { entrarPredio } from './predios.ts'
 import { danificarSegmento } from './estruturas.ts'
 import { atrasoNaCelula } from './armadilhas.ts'
 import { acordarDentro } from './moradores.ts'
+import { alvoEm, atratorEm, descerAlvo, descerAtrator, naFonteDoAtrator } from './campos.ts'
 
 
 /** a horda sem alvo segue o baiacu a ate esta distancia (m) */
@@ -37,14 +38,14 @@ export function passoZumbis(m: Mundo): void {
     const vel = m.armDe[c] >= 0 ? st.vel * atrasoNaCelula(m, c) : st.vel
     if (e.estado[i] === Z_EMBOSCADA) { emboscadaRua(m, i, c, vel); continue }
     if (e.estado[i] === Z_CONVOCADO && convocado(m, i, c, vel)) continue
-    const a = m.alvoZ[c]
+    const a = alvoEm(m, c)
     // estalador nao vaga: sem alvo a vista volta para a colonia (e espera de novo na emboscada)
     if (st === MUTACOES[M_ESTALADOR] && e.estado[i] === Z_CACANDO && e.alvo[i] >= 0 && a > CAMPO.visao) { e.estado[i] = Z_EMBOSCADA; continue }
     // LOD: quem esta longe de tudo so decide de vez em quando e segue a velocidade guardada
     const fase = (i + m.passo)
     if (a > 8) {
       const est = e.estado[i]
-      const cada = a <= CAMPO.visao ? 0 : est === Z_CERCO ? 3 : 1
+      const cada = a <= CAMPO.visao ? 0 : est === Z_CERCO || est === Z_ORDEM ? 3 : 1
       if ((fase & cada) !== 0) { if (est !== Z_CERCO && (e.vx[i] !== 0 || e.vy[i] !== 0)) m.integrar(i, PASSA_ZUMBI); continue }
     }
     decidirZumbi(m, i, c, a, st, vel, fase, nb)
@@ -89,7 +90,7 @@ function decidirZumbi(m: Mundo, i: number, c: number, a: number, st: (typeof MUT
   const cab = m.hashAlvo.cabeca, prox = m.hashAlvo.prox
   const sub = e.sub[i]
   // baiacu e o ariete: sem ninguem encostado (12 m) vai direto a muro, barricada e porta trancada
-  const ariete = sub === M_BAIACU && a > 8 && m.temAtrator && m.atrator[c] !== INF
+  const ariete = sub === M_BAIACU && a > 8 && m.temAtrator && atratorEm(m, c) !== INF
   if (a <= CAMPO.visao && !ariete) {
     e.estado[i] = Z_CACANDO
     const pd = g.portaDe[c]
@@ -124,16 +125,17 @@ function decidirZumbi(m: Mundo, i: number, c: number, a: number, st: (typeof MUT
       }
       if (melhor >= 0) {
         if (dm < 0.81) {
-          m.infPor[sub]++
+          m.mordeu(sub)
           if (e.tipo[melhor] === T_CIVIL) m.infectar(melhor, e.dono[i])
           else { const hp = e.hp[melhor] - st.ataque; if (hp <= 0) m.infectar(melhor, e.dono[i]); else e.hp[melhor] = hp; e.timer[i] = 2 }
           return
         }
-        m.mover(i, e.x[melhor] - e.x[i], e.y[melhor] - e.y[i], vel, PASSA_ZUMBI)
+        // arrancada: a 8 m do alvo o zumbi da o bote (x1,3)
+        m.mover(i, e.x[melhor] - e.x[i], e.y[melhor] - e.y[i], dm < 64 ? vel * 1.3 : vel, PASSA_ZUMBI)
         return
       }
     }
-    const n = descer(m.alvoZ, W, H, g.tipo, PASSA_ZUMBI, c)
+    const n = descerAlvo(m, c)
     if (n >= 0) { m.moverParaCelula(i, n, vel, PASSA_ZUMBI); return }
   }
 
@@ -143,6 +145,16 @@ function decidirZumbi(m: Mundo, i: number, c: number, a: number, st: (typeof MUT
     if (r !== INF && r > 4) {
       const n = descer(m.ruido, W, H, g.tipo, PASSA_ZUMBI, c)
       if (n >= 0) { e.estado[i] = Z_CACANDO; m.moverParaCelula(i, n, vel, PASSA_ZUMBI); return }
+    }
+  }
+  // ordem do comandante da horda (reunir, atacar, fingir): so o zumbi ocioso obedece
+  const ch = m.cmdHorda
+  if (ch && (ch.ativa[0] || ch.ativa[1]) && !ariete) {
+    const o = ch.ordemDe(i, c, sub)
+    if (o >= 0) {
+      const n = ch.proximo(m, o, c)
+      if (n >= 0) { e.estado[i] = Z_ORDEM; m.moverParaCelula(i, n, vel, PASSA_ZUMBI); return }
+      if (n === -2) { e.estado[i] = Z_VAGANDO; e.vx[i] = 0; e.vy[i] = 0; return }
     }
   }
   // sem alvo: a horda segue o baiacu mais perto (ate 40 m) e cerca o que ele cerca
@@ -156,8 +168,8 @@ function decidirZumbi(m: Mundo, i: number, c: number, a: number, st: (typeof MUT
     } else e.mira[i] = -1
   }
 
-  if (m.temAtrator && m.atrator[c] !== INF) {
-    if (m.atrator[c] === 0) {
+  if (m.temAtrator && atratorEm(m, c) !== INF) {
+    if (naFonteDoAtrator(m, c)) {
       // cerco: so decide a cada 4 passos, com dano x4
       // cerco: decide a cada 4 passos (LOD acima), dano x4
       e.estado[i] = Z_CERCO
@@ -185,7 +197,7 @@ function decidirZumbi(m: Mundo, i: number, c: number, a: number, st: (typeof MUT
       return
     }
     e.estado[i] = Z_CACANDO
-    const n = descer(m.atrator, W, H, g.tipo, PASSA_ZUMBI, c)
+    const n = descerAtrator(m, c)
     if (n >= 0) { m.moverParaCelula(i, n, vel, PASSA_ZUMBI); return }
   }
 

@@ -41,4 +41,27 @@ describe('lockstep 2 x 2', () => {
     // focos dos jogadores zumbis foram usados (nao os da IA)
     expect(pares[0].m.focos.every((f) => f.dono === 2 || f.dono === 3)).toBe(true)
   })
+
+  it('com aprendizado (exercito da IA x jogador zumbi humano): dois pares aprendem igual', () => {
+    const mapa = gerarCidade(5)
+    const cfg = { semente: 41, populacao: 5000, jogadores: [{ time: TIME_EXERCITO, humano: false }, { time: TIME_ZUMBI, humano: true }] }
+    const pares = [0, 1].map(() => new Simulacao(mapa, cfg))
+    expect(pares[0].m.mem?.exercito).toBe(true)
+    const roteiro = new Map<number, Comando[]>([
+      [2, [{ j: 1, k: 'foco', a: [700, 300] }]],
+      [3, [{ j: 1, k: 'pronto', a: [] }]],
+      [80, [{ j: 1, k: 'grito', a: [700, 300] }]],
+      [200, [{ j: 1, k: 'novoFoco', a: [400, 700] }]],
+    ])
+    const ass: number[][] = [[], []]
+    for (let t = 0; t < 1200; t++) {
+      const lote = roteiro.get(t) ?? []
+      pares.forEach((s, k) => { s.tick(JSON.parse(JSON.stringify(lote))); if (t % 200 === 199) ass[k].push(s.assinatura()) })
+    }
+    expect(ass[1]).toEqual(ass[0])
+    // a memoria entra na assinatura: sem aprender o mundo diverge dela
+    const sem = new Simulacao(mapa, { ...cfg, aprender: false })
+    for (let t = 0; t < 1200; t++) sem.tick(JSON.parse(JSON.stringify(roteiro.get(t) ?? [])))
+    expect(sem.assinatura()).not.toBe(ass[0][ass[0].length - 1])
+  })
 })

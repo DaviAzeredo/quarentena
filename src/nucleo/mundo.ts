@@ -1,6 +1,6 @@
 import {
   C_ABRIGADO, C_CALMO, C_HOLD, C_PANICO, C_SALVO, CEL, DT, G_LIVRE, G_PORTAO, HP, INF, M_COMUM, MUTACOES,
-  HP_PONTE, PASSOS_POR_S, RENDA, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI, Z_CACANDO,
+  HP_PONTE, MAPA_MUITO_GRANDE, PASSOS_POR_S, RENDA, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI, Z_CACANDO,
 } from './constantes.ts'
 import { Entidades } from './entidades.ts'
 import { Grade } from './grade.ts'
@@ -8,8 +8,14 @@ import { HashEspacial } from './hash.ts'
 import type { MapaCompacto } from './mapa.ts'
 import { Rng, mistura } from './rng.ts'
 import { CalculadorCampo } from './campo.ts'
+import { CampoGrosso, GradeGrossa } from './grosso.ts'
+import { Influencia, Setores } from './setores.ts'
+import { ComandoHorda } from './comandoHorda.ts'
+import { ComandoExercito } from './comandoExercito.ts'
 import type { Interior } from './predios.ts'
 import { EM_CASA, povoarPredios, totalMoradores } from './moradores.ts'
+import { Memoria } from './aprendizado.ts'
+import { Reconhecimento } from './reconhecimento.ts'
 
 export const TIME_EXERCITO = 0
 export const TIME_ZUMBI = 1
@@ -21,6 +27,14 @@ export interface ConfigPartida {
   jogadores: JogadorCfg[] // indice = id do jogador (dono)
   zumbisPorFoco?: number
   capacidade?: number
+  /** a IA aprende o adversario durante a partida (padrao: sim) */
+  aprender?: boolean
+  /**
+   * comandantes que planejam simulando o futuro: true (os dois, padrao), 'horda', 'exercito' ou false.
+   * A/B de 8 sementes (Copacabana 60 mil, 15 min): horda +7% soldados derrubados; exercito -6%
+   * infectados e -5% soldados perdidos, e em pares cada decisao "frente" poupou ~60 mordidas em 180 s.
+   */
+  comandante?: boolean | 'horda' | 'exercito'
 }
 
 export interface Jogador {
@@ -50,6 +64,12 @@ export interface Guarnicao {
   origem: number; proxPatrulha: number
   /** esquadrao entrou num predio para limpar (caca andar por andar e sai) */
   limpar: number
+  /** passo em que a limpeza comecou: andar visto vazio antes disso nao conta (zumbi anda entre andares) */
+  limpaDesde: number
+  /** estatistica (fora da assinatura): limpezas abandonadas ao achar mais zumbis que soldados */
+  abortos: number
+  /** estatistica (fora da assinatura): limpezas de predio comecadas */
+  limpezas: number
   /** o movimento atual e da patrulha (chega a 12 m), nao ordem do jogador (6 m) */
   patrulha: number
   /** progresso do movimento: menor distancia ao destino e o passo em que ela melhorou */
@@ -58,6 +78,8 @@ export interface Guarnicao {
   tiros: number; abates: number
   /** sinalizadores do kit do esquadrao (repoe na zona); indo a zona repor municao; escoltando civis ate a zona */
   sinais: number; reabastecer: number; escolta: number
+  /** postura noturna aprendida em teste: braco, passo do fim da tentativa (0 = nenhuma), abates e soldados no inicio */
+  postura: number; posturaAte: number; posturaAbates: number; posturaN: number
 }
 export interface Hold { id: number; dono: number; x: number; y: number; rExt: number; rInt: number }
 export interface Corredor { id: number; dono: number; pts: number[] }
@@ -74,8 +96,10 @@ export interface Aeronave {
   id: number; tipo: 'heli' | 'resgate' | 'drone'; dono: number
   x: number; y: number; z: number; ang: number
   alvoX: number; alvoY: number; predio: number
-  fase: number // heli: 0 indo, 1 orbitando, 2 saindo, 3 fora, 4 voltando; resgate: 0 indo, 1 pousado, 2 saindo
+  fase: number // heli: 0 indo, 1 orbitando, 2 saindo, 3 fora, 4 voltando; resgate: 0 indo, 1 pousado, 2 indo a zona segura, 3 saindo
   t: number; municao: number; cargas: number; embarcados: number
+  /** resgate: zona segura de destino, civis a bordo e vida de cada soldado a bordo */
+  zona?: number; civis?: number; sold?: number[]
 }
 
 export const FASE_PREP = 0
@@ -99,9 +123,20 @@ export class Mundo {
   readonly celDe: Int32Array
   readonly calc: CalculadorCampo
   // campos
+  // no mapa muito grande estes tres ficam vazios: valem cgPerigo, cgAlvo e cgAtrator (grade grossa de
+  // 6 m); quem le usa perigoEm/alvoEm/atratorEm e descer/subir de campos.ts
   readonly perigo: Uint16Array
   readonly alvoZ: Uint16Array
   readonly atrator: Uint16Array
+  /** mapa muito grande: grade grossa (blocos de 2x2 com a topologia da fina) e os campos nela */
+  readonly grossa: GradeGrossa | null
+  readonly cgPerigo: CampoGrosso | null
+  readonly cgAlvo: CampoGrosso | null
+  readonly cgAtrator: CampoGrosso | null
+  /** comandantes (planejam no jogo de guerra por setores de 96 m) */
+  readonly setores: Setores | null
+  readonly cmdHorda: ComandoHorda | null
+  readonly cmdExercito: ComandoExercito | null
   readonly seguranca: Uint16Array
   /** barulho de tiro: a horda sem alvo a vista converge (ate ~120 m da tropa que atirou) */
   readonly ruido: Uint16Array
@@ -121,6 +156,11 @@ export class Mundo {
   nBaiacus = 0
   /** mascara do perigo: so expande perto de civil ou soldado (blocos de 8x8 celulas); INF = fora */
   readonly mascaraPerigo: Uint16Array
+  /** mapa muito grande (mais de 3 milhoes de celulas): o atrator so expande perto da horda (criada sob demanda) */
+  mascaraAtrator: Uint16Array | null = null
+  /** mapa muito grande: os campos de caminho dos esquadroes saem de um conjunto fixo (13 MB cada) */
+  readonly camposEsquadrao: { buf: Uint16Array; gu: Guarnicao | null; usado: number }[] = []
+  blocosAtrator: Uint8Array | null = null
   readonly blocosPerigo: Uint8Array
   temSeguranca = false
   temAtrator = false
@@ -153,7 +193,7 @@ export class Mundo {
   armadilhas: Armadilha[] = []
   luzes: Luz[] = []
   /** celula -> indice em armadilhas (-1): o zumbi so consulta a propria celula */
-  readonly armDe: Int32Array
+  readonly armDe: Int16Array
   /** vida de cada ponte do mapa; 0 = caiu */
   readonly ponteHp: Float32Array
   proxId = 1
@@ -165,6 +205,8 @@ export class Mundo {
   readonly ocSold: Int32Array
   readonly ocZumb: Int32Array
   readonly ocInicio: Int32Array
+  /** o que o exercito sabe de cada andar (soldado no andar ou drone); as decisoes da tropa leem isto, nao ocZumb */
+  readonly rec: Reconhecimento
   ocItens: Int32Array
   private ocPos: Int32Array | null = null
   readonly guarnicaoDe: Int32Array // predio -> nº de soldados guarnecendo
@@ -184,6 +226,8 @@ export class Mundo {
   soldadosPerdidos = 0
   /** infeccoes por mutacao de quem mordeu (estatistica, fora da assinatura) */
   infPor = [0, 0, 0, 0]
+  /** memoria do adversario (aprendizado na partida); null = ninguem aprende */
+  readonly mem: Memoria | null
   nCivis = 0
   nZumbis = 0
   nSoldados = 0
@@ -207,9 +251,21 @@ export class Mundo {
     this.hashAlvo = new HashEspacial(nCel, cap)
     this.celDe = new Int32Array(cap).fill(-1)
     this.calc = new CalculadorCampo(this.grade.W, this.grade.H)
-    this.perigo = new Uint16Array(nCel).fill(INF)
-    this.alvoZ = new Uint16Array(nCel).fill(INF)
-    this.atrator = new Uint16Array(nCel).fill(INF)
+    const grosso = nCel > MAPA_MUITO_GRANDE
+    this.perigo = new Uint16Array(grosso ? 1 : nCel).fill(INF)
+    this.alvoZ = new Uint16Array(grosso ? 1 : nCel).fill(INF)
+    this.atrator = new Uint16Array(grosso ? 1 : nCel).fill(INF)
+    // comandante da horda sem jogador zumbi humano; do exercito quando o exercito e da IA
+    const cmd = cfg.comandante ?? true
+    const cmdH = (cmd === true || cmd === 'horda') && !cfg.jogadores.some((j) => j.time === TIME_ZUMBI && j.humano)
+    const cmdE = (cmd === true || cmd === 'exercito') && cfg.jogadores.some((j) => j.time === TIME_EXERCITO && !j.humano)
+    if (grosso || cmdH || cmdE) {
+      this.grossa = new GradeGrossa(this.grade.W, this.grade.H)
+      this.grossa.construir(this.grade.tipo, PASSA_ZUMBI, this.grade.versao)
+      this.grade.mudancas = []
+    } else this.grossa = null
+    if (grosso) { const gg = this.grossa!; this.cgPerigo = new CampoGrosso(gg); this.cgAlvo = new CampoGrosso(gg); this.cgAtrator = new CampoGrosso(gg) }
+    else { this.cgPerigo = null; this.cgAlvo = null; this.cgAtrator = null }
     this.seguranca = new Uint16Array(nCel).fill(INF)
     this.ruido = new Uint16Array(nCel).fill(INF)
     this.colonias = new Uint16Array(nCel).fill(INF)
@@ -222,17 +278,26 @@ export class Mundo {
     this.portaHp = new Int16Array(nP)
     this.ocCiv = new Int32Array(nP); this.ocSold = new Int32Array(nP); this.ocZumb = new Int32Array(nP)
     this.ocInicio = new Int32Array(nP + 1)
+    this.rec = new Reconhecimento(this.grade.predios)
     this.ocItens = new Int32Array(1024)
     this.guarnicaoDe = new Int32Array(nP)
     this.moradores = new Int32Array(nP); this.fugindo = new Int32Array(nP)
     this.alarmado = new Uint8Array(nP); this.evacuando = new Uint8Array(nP); this.trancaHp = new Int16Array(nP)
-    this.armDe = new Int32Array(nCel).fill(-1)
+    this.armDe = new Int16Array(nCel).fill(-1)
     this.ponteHp = new Float32Array(this.grade.nPontes).fill(HP_PONTE)
 
     cfg.jogadores.forEach((j, id) => this.jogadores.push({
       id, time: j.time, humano: j.humano, pronto: !j.humano,
       dinheiro: j.time === TIME_EXERCITO ? 12000 : 0, biomassa: j.time === TIME_ZUMBI ? 40 : 0, recargas: {}, melhorias: [0, 0, 0, 0, 0],
     }))
+    // a horda aprende sem jogador zumbi humano; o exercito, quando e da IA
+    const ap = cfg.aprender !== false
+    const horda = ap && !this.jogadores.some((j) => j.time === TIME_ZUMBI && j.humano)
+    const exercito = ap && this.jogadores.some((j) => j.time === TIME_EXERCITO && !j.humano)
+    this.mem = horda || exercito ? new Memoria(this, horda, exercito) : null
+    if (cmdH || cmdE) { this.setores = new Setores(this.grossa!); this.setores.construir(this.grade) } else this.setores = null
+    this.cmdHorda = cmdH ? new ComandoHorda(this, this.setores!, new Influencia(this.setores!.n)) : null
+    this.cmdExercito = cmdE ? new ComandoExercito(this, this.setores!, new Influencia(this.setores!.n), this.jogadores.findIndex((j) => j.time === TIME_EXERCITO && !j.humano)) : null
     this.povoar(cfg.populacao)
     // focos do mapa: dos zumbis da IA (visiveis) ate um jogador zumbi escolher os seus
     for (let k = 0; k + 1 < mapa.focos.length; k += 2) this.focos.push({ x: mapa.focos[k], y: mapa.focos[k + 1], dono: -1, oculto: false })
@@ -306,12 +371,16 @@ export class Mundo {
     return i
   }
 
+  /** mordida que pegou (estatistica por mutacao de quem mordeu; a memoria aprende a eficacia do tipo) */
+  mordeu(sub: number): void { this.infPor[sub]++; if (this.mem) this.mem.mordeu(sub) }
+
   /** civil vira zumbi no mesmo passo (1:1). Soldado tambem. */
   infectar(i: number, dono: number): void {
     const e = this.e
     if (e.tipo[i] === T_CIVIL) { this.infectados++; this.nCivis--; }
-    else if (e.tipo[i] === T_SOLDADO) { this.soldadosPerdidos++; this.nSoldados--; this.tirarDaGuarnicao(i) }
+    else if (e.tipo[i] === T_SOLDADO) { this.soldadosPerdidos++; this.nSoldados--; this.tirarDaGuarnicao(i); if (this.mem) this.mem.perdaS(e.x[i], e.y[i]) }
     else return
+    if (this.mem) this.mem.mordida(e.x[i], e.y[i])
     e.tipo[i] = T_ZUMBI; e.sub[i] = M_COMUM; e.hp[i] = MUTACOES[M_COMUM].hp; e.estado[i] = Z_CACANDO
     e.dono[i] = dono; e.timer[i] = 2; e.alvo[i] = -1; e.mira[i] = -1; e.vx[i] = 0; e.vy[i] = 0
     this.nZumbis++
@@ -334,9 +403,9 @@ export class Mundo {
   matar(i: number, dono: number): void {
     const e = this.e, t = e.tipo[i]
     if (t === T_VAZIO) return
-    if (t === T_ZUMBI) { this.zumbisMortos++; this.nZumbis--; const j = this.jogadores[dono]; if (j && j.time === TIME_EXERCITO) j.dinheiro += RENDA.porAbate }
+    if (t === T_ZUMBI) { this.zumbisMortos++; this.nZumbis--; const j = this.jogadores[dono]; if (j && j.time === TIME_EXERCITO) j.dinheiro += RENDA.porAbate; if (this.mem) this.mem.morteZ(e.x[i], e.y[i], e.sub[i]) }
     else if (t === T_CIVIL) { this.mortosColateral++; this.nCivis-- }
-    else if (t === T_SOLDADO) { this.soldadosPerdidos++; this.nSoldados--; this.tirarDaGuarnicao(i) }
+    else if (t === T_SOLDADO) { this.soldadosPerdidos++; this.nSoldados--; this.tirarDaGuarnicao(i); if (this.mem) this.mem.perdaS(e.x[i], e.y[i]) }
     if (e.camada[i] >= 0 && e.degrau[i] > 0) {
       const it = this.interiores[e.camada[i]]
       if (it) it.liberarDegrau(e.andar[i], e.degrau[i])
@@ -391,6 +460,8 @@ export class Mundo {
     const e = this.e
     let c = 0, z = 0, s = 0
     for (let i = 0; i < e.hi; i++) { const t = e.tipo[i]; if (t === T_CIVIL) c++; else if (t === T_ZUMBI) z++; else if (t === T_SOLDADO) s++ }
+    // quem esta a bordo do resgate (indo para a zona) segue vivo
+    for (const a of this.aeronaves) if (a.tipo === 'resgate') { c += a.civis ?? 0; s += a.sold?.length ?? 0 }
     this.nCivis = c + totalMoradores(this); this.nZumbis = z; this.nSoldados = s
   }
 

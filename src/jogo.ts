@@ -3,7 +3,7 @@ import { Grade } from './nucleo/grade.ts'
 import type { MapaCompacto } from './nucleo/mapa.ts'
 import type { ConfigPartida } from './nucleo/mundo.ts'
 import type { EstruturasSnapshot, Hud } from './nucleo/sim.ts'
-import { CEL, DRONE, HP, LANTERNA } from './nucleo/constantes.ts'
+import { CEL, DRONE, HP, LANTERNA, OCULTO_EXERCITO } from './nucleo/constantes.ts'
 import type { DoWorker, ParaWorker, Quadro } from './protocolo.ts'
 import { Cena, NEVOA_COR } from './render/cena.ts'
 import { criarChao } from './render/chao.ts'
@@ -219,7 +219,10 @@ export class Jogo {
     const meu = this.meuTime
     // exercito nao ve os focos escondidos; zumbis aparecem para todos durante o combate
     // estalador escondido (12): o exercito nao ve; a horda ve apagado (13)
-    this.pontos.quadro(d.n, d.pos, d.cor, meu === 0 ? (k) => (k === 12 ? 0 : k) : (k) => (k === 12 ? 13 : k))
+    // zumbi dentro de predio num andar sem soldado nem drone (bit OCULTO_EXERCITO): o exercito nao ve
+    this.pontos.quadro(d.n, d.pos, d.cor, meu === 0
+      ? (k) => (k & OCULTO_EXERCITO || k === 12 ? 0 : k)
+      : (k) => { k &= ~OCULTO_EXERCITO; return k === 12 ? 13 : k })
     // ja copiado: devolve os buffers ao worker
     this.worker.postMessage({ tipo: 'devolve', pos: d.pos, cor: d.cor }, [d.pos.buffer, d.cor.buffer])
     this.postos.origemDosTiros(d.eventos)

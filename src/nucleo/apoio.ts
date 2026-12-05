@@ -1,4 +1,5 @@
-import { CEL, DRONE, DT, PE_DIREITO, RECARGA, T_CIVIL, T_SOLDADO, T_VAZIO } from './constantes.ts'
+import { C_SALVO, CEL, DRONE, DT, G_LIVRE, PE_DIREITO, RECARGA, S_POSTO, T_CIVIL, T_SOLDADO, T_VAZIO } from './constantes.ts'
+import { novoEsquadrao } from './esquadroes.ts'
 import { explosao } from './combate.ts'
 import { TIME_EXERCITO, type Aeronave, type Mundo } from './mundo.ts'
 import { cosseno, seno } from './trig.ts'
@@ -68,15 +69,70 @@ export function pedirDrone(m: Mundo, j: number, x: number, y: number): boolean {
   return true
 }
 
+/** centro de uma zona */
+function centroZona(m: Mundo, z: number): [number, number] {
+  const pts = m.zonas[z].pts
+  let x = 0, y = 0
+  for (let k = 0; k < pts.length; k += 2) { x += pts[k]; y += pts[k + 1] }
+  return [x / (pts.length / 2), y / (pts.length / 2)]
+}
+
+/** zona segura do exercito (de pe) mais perto do ponto; -1 se nao ha */
+function zonaSegura(m: Mundo, x: number, y: number): number {
+  let melhor = -1, dm = Infinity
+  for (const z of m.zonas) {
+    if (z.caida || m.timeDe(z.dono) !== TIME_EXERCITO) continue
+    const [zx, zy] = centroZona(m, z.id), d = (zx - x) * (zx - x) + (zy - y) * (zy - y)
+    if (d < dm) { dm = d; melhor = z.id }
+  }
+  return melhor
+}
+
+/**
+ * Resgate no teto (regra do David, 2026-12-05): leva os civis e soldados direto para a zona segura;
+ * sem zona segura nao ha resgate.
+ */
 export function pedirResgate(m: Mundo, j: number, p: number): boolean {
   if (!exercito(m, j)) return false
   const pr = m.grade.predios[p]
   if (!pr) return false
   if (m.aeronaves.some((a) => a.tipo === 'resgate' && a.predio === p)) { m.msg(j, 'Resgate ja a caminho'); return false }
+  const zona = zonaSegura(m, pr.cx, pr.cy)
+  if (zona < 0) { m.msg(j, 'Sem zona segura: nao ha para onde levar o resgate'); return false }
   if (!recarga(m, j, 'resgate', RECARGA.resgate)) return false
   const [sx, sy] = borda(m, pr.cx, pr.cy)
-  m.aeronaves.push({ id: m.novoId(), tipo: 'resgate', dono: j, x: sx, y: sy, z: 70, ang: 0, alvoX: pr.cx, alvoY: pr.cy, predio: p, fase: 0, t: 0, municao: 0, cargas: 0, embarcados: 0 })
+  m.aeronaves.push({ id: m.novoId(), tipo: 'resgate', dono: j, x: sx, y: sy, z: 70, ang: 0, alvoX: pr.cx, alvoY: pr.cy, predio: p, fase: 0, t: 0, municao: 0, cargas: 0, embarcados: 0, zona, civis: 0, sold: [] })
   return true
+}
+
+/** desembarca na zona: civis ficam salvos ali; soldados viram um esquadrao de rua na zona */
+function desembarcar(m: Mundo, a: Aeronave, z: number): void {
+  const g = m.grade, e = m.e
+  const [zx, zy] = centroZona(m, z)
+  let c = m.celulaLivrePerto(zx, zy, (cc) => g.zona[cc] === z + 1 && g.tipo[cc] === G_LIVRE, 20)
+  if (c < 0) c = m.zonas[z].celulas[0] ?? -1
+  if (c < 0) return
+  const x = g.centroX(c), y = g.centroY(c)
+  for (let k = 0; k < (a.civis ?? 0); k++) {
+    const i = e.criar(T_CIVIL, x + (k % 4) - 1.5, y + ((k >> 2) % 4) - 1.5)
+    if (i < 0) break
+    e.estado[i] = C_SALVO; e.vx[i] = 0; e.vy[i] = 0; m.nCivis++
+  }
+  const sold = a.sold ?? []
+  if (sold.length) {
+    const gu = novoEsquadrao(m, a.dono, -1, 0)
+    gu.ax = x; gu.ay = y; gu.investido = 0
+    for (const hp of sold) {
+      const i = e.criar(T_SOLDADO, x, y)
+      if (i < 0) break
+      e.sub[i] = 0; e.dono[i] = a.dono; e.hp[i] = hp; e.alvo[i] = gu.id; e.estado[i] = S_POSTO
+      gu.soldados.push(i); m.nSoldados++
+    }
+    gu.cheio = gu.soldados.length
+    if (!gu.soldados.length) gu.ativa = false
+    m.versaoEstruturas++
+  }
+  a.civis = 0; a.sold = []
 }
 
 function voar(a: Aeronave, tx: number, ty: number, vel: number): boolean {
@@ -158,10 +214,22 @@ export function passoApoio(m: Mundo): void {
         for (let k = ini; k < fim && a.embarcados < RESGATE_LUGARES; k++) {
           const i = m.ocItens[k]
           if (e.tipo[i] === T_VAZIO || e.camada[i] !== a.predio || e.andar[i] !== F || e.degrau[i] !== 0) continue
-          if (e.tipo[i] === T_CIVIL) { m.resgatados++; m.nCivis--; e.remover(i); a.embarcados++ }
-          else if (e.tipo[i] === T_SOLDADO) { m.tirarDaGuarnicao(i); m.nSoldados--; e.remover(i); a.embarcados++ }
+          if (e.tipo[i] === T_CIVIL) { m.nCivis--; e.remover(i); a.embarcados++; a.civis = (a.civis ?? 0) + 1 }
+          else if (e.tipo[i] === T_SOLDADO) { (a.sold ??= []).push(e.hp[i]); m.tirarDaGuarnicao(i); m.nSoldados--; e.remover(i); a.embarcados++ }
         }
         if (++a.t > m.emPassos(RESGATE_ESPERA_S) || a.embarcados >= RESGATE_LUGARES) a.fase = 2
+      } else if (a.fase === 2) {
+        // direto para a zona segura (a de destino caiu: a mais perto de pe)
+        let z = a.zona ?? -1
+        if (z < 0 || m.zonas[z]?.caida) z = a.zona = zonaSegura(m, a.x, a.y)
+        if (z < 0) {
+          // nenhuma zona de pe: sai pela borda com quem embarcou (como antes)
+          m.resgatados += a.civis ?? 0; a.civis = 0; a.sold = []; a.fase = 3
+        } else {
+          const [zx, zy] = centroZona(m, z)
+          a.z = Math.max(20, a.z - 1)
+          if (voar(a, zx, zy, RESGATE_VEL)) { desembarcar(m, a, z); a.fase = 3 }
+        }
       } else {
         const [bx, by] = borda(m, a.x, a.y)
         if (voar(a, bx, by, RESGATE_VEL)) continue

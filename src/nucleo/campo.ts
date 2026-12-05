@@ -15,10 +15,20 @@ export class CalculadorCampo {
   readonly H: number
   constructor(W: number, H: number) {
     this.W = W; this.H = H
-    const n = W * H
+    // baldes, ordem e chaves crescem sob demanda (dobram): no mapa de 6,7 milhoes de celulas o
+    // tamanho cheio custava 160 MB, e a fronteira real e uma fracao disso
+    const n = Math.min(W * H, 1 << 16)
     this.baldes = [new Int32Array(n), new Int32Array(n), new Int32Array(n), new Int32Array(n)]
     this.ordem = new Int32Array(n)
     this.chaves = new Int32Array(n)
+  }
+
+  /** garante espaco para mais uma celula no balde bi (dobra; nunca passa do numero de celulas) */
+  private crescer(bi: number): Int32Array {
+    const v = this.baldes[bi], nv = new Int32Array(Math.min(this.W * this.H, v.length * 2))
+    nv.set(v)
+    this.baldes[bi] = nv
+    return nv
   }
 
   /**
@@ -29,6 +39,7 @@ export class CalculadorCampo {
     const W = this.W, H = this.H
     dist.fill(INF)
     if (nF === 0) return
+    if (nF > this.ordem.length) { const t = Math.max(nF, this.ordem.length * 2); this.ordem = new Int32Array(t); this.chaves = new Int32Array(t) }
     // ordena fontes pelo valor inicial (contagem): iniciais sao pequenos
     let maxIni = 0
     for (let k = 0; k < nF; k++) { const v = iniciais ? iniciais[k] : 0; this.chaves[k] = v; if (v > maxIni) maxIni = v }
@@ -42,16 +53,25 @@ export class CalculadorCampo {
     tam.fill(0)
     let pendentes = 0
     let d = this.chaves[this.ordem[0]]
+    // poe a celula no balde do custo v (cresce o balde se lotou)
+    const por = (v: number, c: number) => {
+      const bi = v & 3
+      let bb = b[bi]
+      if (tam[bi] === bb.length) bb = this.crescer(bi)
+      bb[tam[bi]++] = c
+      pendentes++
+    }
     const injeta = (ate: number) => {
       while (prox < nF && this.chaves[this.ordem[prox]] <= ate) {
         const k = this.ordem[prox++], c = fontes[k], v = this.chaves[k]
-        if (c >= 0 && passa[tipo[c]] && v < dist[c]) { dist[c] = v; b[v & 3][tam[v & 3]++] = c; pendentes++ }
+        if (c >= 0 && passa[tipo[c]] && v < dist[c]) { dist[c] = v; por(v, c) }
       }
     }
     injeta(d)
     while (pendentes > 0 || prox < nF) {
       if (pendentes === 0) { d = this.chaves[this.ordem[prox]]; injeta(d) }
       const bi = d & 3
+      // o balde atual nao cresce enquanto e lido (custos >= 2 caem em outros baldes)
       const balde = b[bi]
       // o balde atual pode crescer enquanto o processamos? nao: custos >= 2
       const n = tam[bi]
@@ -65,14 +85,14 @@ export class CalculadorCampo {
         const e = x > 0 && passa[tipo[c - 1]] === 1, dd = x < W - 1 && passa[tipo[c + 1]] === 1
         const s = y > 0 && passa[tipo[c - W]] === 1, nn = y < H - 1 && passa[tipo[c + W]] === 1
         const d2 = d + 2, d3 = d + 3
-        if (e && d2 < dist[c - 1] && (mk === null || mk[c - 1] !== INF)) { dist[c - 1] = d2; b[d2 & 3][tam[d2 & 3]++] = c - 1; pendentes++ }
-        if (dd && d2 < dist[c + 1] && (mk === null || mk[c + 1] !== INF)) { dist[c + 1] = d2; b[d2 & 3][tam[d2 & 3]++] = c + 1; pendentes++ }
-        if (s && d2 < dist[c - W] && (mk === null || mk[c - W] !== INF)) { dist[c - W] = d2; b[d2 & 3][tam[d2 & 3]++] = c - W; pendentes++ }
-        if (nn && d2 < dist[c + W] && (mk === null || mk[c + W] !== INF)) { dist[c + W] = d2; b[d2 & 3][tam[d2 & 3]++] = c + W; pendentes++ }
-        if (e && s && passa[tipo[c - W - 1]] && d3 < dist[c - W - 1] && (mk === null || mk[c - W - 1] !== INF)) { dist[c - W - 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c - W - 1; pendentes++ }
-        if (dd && s && passa[tipo[c - W + 1]] && d3 < dist[c - W + 1] && (mk === null || mk[c - W + 1] !== INF)) { dist[c - W + 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c - W + 1; pendentes++ }
-        if (e && nn && passa[tipo[c + W - 1]] && d3 < dist[c + W - 1] && (mk === null || mk[c + W - 1] !== INF)) { dist[c + W - 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c + W - 1; pendentes++ }
-        if (dd && nn && passa[tipo[c + W + 1]] && d3 < dist[c + W + 1] && (mk === null || mk[c + W + 1] !== INF)) { dist[c + W + 1] = d3; b[d3 & 3][tam[d3 & 3]++] = c + W + 1; pendentes++ }
+        if (e && d2 < dist[c - 1] && (mk === null || mk[c - 1] !== INF)) { dist[c - 1] = d2; por(d2, c - 1) }
+        if (dd && d2 < dist[c + 1] && (mk === null || mk[c + 1] !== INF)) { dist[c + 1] = d2; por(d2, c + 1) }
+        if (s && d2 < dist[c - W] && (mk === null || mk[c - W] !== INF)) { dist[c - W] = d2; por(d2, c - W) }
+        if (nn && d2 < dist[c + W] && (mk === null || mk[c + W] !== INF)) { dist[c + W] = d2; por(d2, c + W) }
+        if (e && s && passa[tipo[c - W - 1]] && d3 < dist[c - W - 1] && (mk === null || mk[c - W - 1] !== INF)) { dist[c - W - 1] = d3; por(d3, c - W - 1) }
+        if (dd && s && passa[tipo[c - W + 1]] && d3 < dist[c - W + 1] && (mk === null || mk[c - W + 1] !== INF)) { dist[c - W + 1] = d3; por(d3, c - W + 1) }
+        if (e && nn && passa[tipo[c + W - 1]] && d3 < dist[c + W - 1] && (mk === null || mk[c + W - 1] !== INF)) { dist[c + W - 1] = d3; por(d3, c + W - 1) }
+        if (dd && nn && passa[tipo[c + W + 1]] && d3 < dist[c + W + 1] && (mk === null || mk[c + W + 1] !== INF)) { dist[c + W + 1] = d3; por(d3, c + W + 1) }
       }
       d++
       injeta(d)

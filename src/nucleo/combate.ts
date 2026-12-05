@@ -2,6 +2,7 @@ import { CEL, DT, FOGO_MORTEIRO, LANTERNA, G_ATIRADOR, G_METRALHADORA, G_MORTEIR
 import type { Mundo } from './mundo.ts'
 import { danificarSegmento } from './estruturas.ts'
 import { danificarPontes, iluminado, visaoSemLuz } from './armadilhas.ts'
+import { Q_ABRIGANDO, Q_RECUANDO } from './esquadroes.ts'
 
 /** Evento para o render (nao entra na assinatura): 1 tiro, 2 explosao, 3 infeccao, 4 rompimento */
 export function eventoTiro(m: Mundo, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
@@ -174,8 +175,11 @@ export function passoCombate(m: Mundo): void {
     }
     const visao = visaoSemLuz(m, gu.dono)
     const tiros0 = gu.tiros
+    // esquadrao correndo (recuo, indo para o predio) nao atira na rua: quem corre nao mira
+    const correndo = gu.movel && (gu.modo === Q_RECUANDO || gu.modo === Q_ABRIGANDO)
     for (const i of gu.soldados) {
       if (e.tipo[i] !== T_SOLDADO) continue
+      if (correndo && e.camada[i] < 0) { e.mira[i] = -1; continue }
       // postado (janela, teto, rua) atira em tudo; andando dentro do predio (recuando, retomando, na
       // escada) atira so no zumbi do proprio predio: segurar invasao e retomar exige atirar em movimento
       const postado = e.estado[i] === S_POSTO && e.degrau[i] === 0
@@ -225,7 +229,8 @@ export function passoCombate(m: Mundo): void {
       eventoTiro(m, e.x[i], e.y[i], e.z[i] + 1.2, e.x[alvo], e.y[alvo], e.z[alvo] + 0.8)
       if (st.area > 0 && !interno) {
         m.granadas.push({ x: e.x[alvo], y: e.y[alvo], t: m.passo + m.emPassos(2), dano, raio: st.area, dono: gu.dono, estrutura: 0, de: gu })
-      } else if (rng.f() < (interno ? Math.min(0.95, st.acerto + 0.3) : st.acerto)) {
+      } else if (rng.f() < (interno ? Math.min(0.95, st.acerto + 0.3) : visao < 1 && !iluminado(m, e.x[alvo], e.y[alvo]) ? st.acerto * visao : st.acerto)) {
+        // a noite, fora da luz (holofote, sinalizador, drone), so a lanterna: a mira erra mais
         m.ferir(alvo, dano, gu.dono)
         if (e.tipo[alvo] !== T_ZUMBI) { e.mira[i] = -1; gu.abates++ }
       }

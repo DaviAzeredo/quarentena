@@ -4,6 +4,7 @@
  * Mapa de public/mapas (copacabana, zonasul). A defesa da IA monta zona, sniper, torreta, infantaria e
  * morteiro; o script desembarca `esquadroes` de rua (1 na zona, o resto perto dos focos).
  * A cada 30 s: civis, zumbis por tipo (rua/dentro), estado de cada unidade, tiros e abates.
+ * APRENDER=0: sem o aprendizado na partida (o mundo de antes, bit a bit).
  */
 import { readFileSync } from 'node:fs'
 import { Simulacao } from '../src/nucleo/sim.ts'
@@ -21,7 +22,7 @@ const semente = Number(process.argv[6] ?? 7)
 const mapa = JSON.parse(readFileSync(new URL(`../public/mapas/${nomeMapa}.json`, import.meta.url), 'utf8'))
 // IA=0: exercito humano parado (sem defesa da IA); POSTOS=foco: sniper, morteiro e torreta nos predios altos perto do 1o foco
 const semIA = process.env.IA === '0', postosNoFoco = process.env.POSTOS === 'foco'
-const s = new Simulacao(mapa, { semente, populacao: pop, jogadores: [{ time: TIME_EXERCITO, humano: semIA }], zumbisPorFoco: 10 })
+const s = new Simulacao(mapa, { semente, populacao: pop, jogadores: [{ time: TIME_EXERCITO, humano: semIA }], zumbisPorFoco: 10, aprender: process.env.APRENDER !== '0' })
 const m = s.m, e = m.e
 m.jogadores[0].dinheiro += 3000 * nEsq
 const z0 = m.zonas[0]
@@ -63,7 +64,7 @@ let tPassos = 0, nPassos = 0
 const posEst = new Map<number, [number, number]>()
 function relatorio(): void {
   const civ = { calmo: 0, panico: 0, salvo: 0, dentro: 0 }
-  const zr = [0, 0, 0, 0], zd = [0, 0, 0, 0], est = [0, 0, 0, 0, 0]
+  const zr = [0, 0, 0, 0], zd = [0, 0, 0, 0], est = [0, 0, 0, 0, 0, 0]
   for (let i = 0; i < e.hi; i++) {
     const t = e.tipo[i]
     if (t === T_CIVIL) {
@@ -91,7 +92,7 @@ function relatorio(): void {
     posEst.set(i, [e.x[i], e.y[i]])
   }
   console.log(`estaladores a caminho da colonia: ${nEst}, distancia media ${(dEst / Math.max(1, nEst)).toFixed(0)} m, parados 30 s: ${presos} | mordidas por tipo (comum/baiacu/corredor/estalador) ${m.infPor ? m.infPor.join('/') : '?'}`)
-  console.log(`zumbis rua: ${MUTACOES.map((st, k) => st.nome + ' ' + zr[k]).join(', ')} | dentro: ${zd.join('/')} | estados rua vag/cac/cerco/conv/emb ${est.join('/')} | abatidos ${m.zumbisMortos}`)
+  console.log(`zumbis rua: ${MUTACOES.map((st, k) => st.nome + ' ' + zr[k]).join(', ')} | dentro: ${zd.join('/')} | estados rua vag/cac/cerco/conv/emb/ordem ${est.join('/')} | abatidos ${m.zumbisMortos}`)
   for (const gu of m.guarnicoes) {
     if (!gu.ativa) { console.log(`  #${gu.id} ${nomeTipo(gu.tipo, gu.movel)} PERDIDA tiros ${gu.tiros} abates ${gu.abates}`); continue }
     let x = 0, y = 0, n = 0, dentro = 0

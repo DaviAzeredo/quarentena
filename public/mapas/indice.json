@@ -13,5 +13,10 @@
   "id": "fundao",
   "nome": "Ilha do Fundão e pontes, Rio de Janeiro",
   "populacao": 100000
+ },
+ {
+  "id": "ilhas",
+  "nome": "Ilhas do Fundão e do Governador, Rio de Janeiro",
+  "populacao": 100000
  }
 ]

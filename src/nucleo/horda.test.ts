@@ -16,6 +16,13 @@ function sim(m: MapaCompacto, humanoZumbi = false) {
   s.m.e.criar(T_CIVIL, 590, 590) // sem civil a partida acaba
   return s
 }
+/** um drone por cima do ponto durante um passo: o exercito so sabe o que ha dentro do predio assim (ou entrando) */
+function dronePassa(s: Simulacao, x: number, y: number): void {
+  const m = s.m
+  m.aeronaves.push({ id: m.novoId(), tipo: 'drone', dono: 0, x, y, z: 28, ang: 0, alvoX: x, alvoY: y, predio: -1, fase: 1, t: 0, municao: 0, cargas: 0, embarcados: 0 })
+  s.passoMundo()
+  m.aeronaves = m.aeronaves.filter((a) => a.tipo !== 'drone')
+}
 const contar = (s: Simulacao, sub: number) => { let n = 0; for (let i = 0; i < s.m.e.hi; i++) if (s.m.e.tipo[i] === T_ZUMBI && s.m.e.sub[i] === sub) n++; return n }
 
 describe('evolucao natural da horda (sem jogador zumbi)', () => {
@@ -72,6 +79,7 @@ describe('esquadrao de rua caca de verdade', () => {
     const zs: number[] = []
     for (let k = 0; k < 4; k++) { const z = m.criarZumbi(m.grade.centroX(p.portas[0]), m.grade.centroY(p.portas[0]), -1); entrarPredio(m, z, 0); m.e.andar[z] = 2; m.e.timer[z] = 30000; zs.push(z) }
     m.contarPopulacao()
+    dronePassa(s, 308, 308) // sem o drone (ou um soldado no andar) ninguem sabe dos zumbis la dentro
     let entrou = false
     for (let t = 0; t < 600 && zs.some((z) => m.e.tipo[z] === T_ZUMBI); t++) { s.passoMundo(); if (gu.modo === Q_ABRIGANDO || gu.modo === Q_ABRIGADO) entrou = true }
     expect(entrou).toBe(true)

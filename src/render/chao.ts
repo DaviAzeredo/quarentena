@@ -111,7 +111,7 @@ export function criarChao(mapa: MapaCompacto, grade: Grade, celular: boolean): T
   for (const r of mapa.ruas) linha(r.pts, r.largura, r.tipo === 2 ? '#2f3034' : '#323337')
   for (const r of mapa.ruas) if (r.tipo === 2) linha(r.pts, 0.35, 'rgba(225,190,90,0.55)')
   for (const r of mapa.ruas) if (r.tipo === 1) linha(r.pts, 0.25, 'rgba(230,230,230,0.35)', [3, 4])
-  for (const p of mapa.pontes) { linha(p.pts, p.largura + 3, '#1a1c1f'); linha(p.pts, p.largura, '#55565a'); linha(p.pts, 0.3, 'rgba(230,230,230,0.4)', [3, 4]) }
+  for (const pp of mapa.pontes) for (const p of [pp, ...(pp.partes ?? [])]) { linha(p.pts, p.largura + 3, '#1a1c1f'); linha(p.pts, p.largura, '#55565a'); linha(p.pts, 0.3, 'rgba(230,230,230,0.4)', [3, 4]) }
 
   // 5) sombra projetada dos predios (canvas a parte, composta uma vez: sobreposicao nao escurece em dobro)
   const sv = document.createElement('canvas')

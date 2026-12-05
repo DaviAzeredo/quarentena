@@ -73,7 +73,7 @@ describe('estalador', () => {
     expect(m.e.estado[z]).toBe(Z_EMBOSCADA)
     const pos = new Int16Array(m.e.hi * 3), cor = new Uint8Array(m.e.hi)
     s.escreverPosicoes(pos, cor)
-    expect(cor[z]).toBe(12) // codigo de oculto: o cliente do exercito nao desenha
+    expect(cor[z] & 0x7f).toBe(12) // codigo de oculto: o cliente do exercito nao desenha (e esta num andar que ninguem viu: bit 0x80)
     // civil passa perto da porta
     const porta = m.grade.predios[0].portas[0]
     const civ = m.e.criar(T_CIVIL, m.grade.centroX(porta) + 6, m.grade.centroY(porta))

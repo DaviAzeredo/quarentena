@@ -1,7 +1,8 @@
 import { C_CALMO, C_HOLD, C_PANICO, C_SALVO, CAMPO, CEL, G_MURO, G_PORTAO, T_CIVIL, T_SOLDADO, VEL } from './constantes.ts'
-import { descer, subir } from './campo.ts'
+import { descer } from './campo.ts'
 import { PASSA_CIVIL, type Mundo } from './mundo.ts'
 import { entrarPredio } from './predios.ts'
+import { perigoEm, subirPerigo } from './campos.ts'
 
 const PASSA_SALVO = PASSA_CIVIL
 
@@ -22,7 +23,7 @@ export function passoCivis(m: Mundo): void {
     if (est === C_CALMO) {
       // calmo olha em volta a cada 4 passos (1,6 s): o campo de perigo cobre 18 m, folga de sobra
       if (((i + m.passo) & 3) === 0) {
-        if (m.perigo[c] <= CAMPO.panico) { e.estado[i] = C_PANICO; e.timer[i] = 0 }
+        if (perigoEm(m, c) <= CAMPO.panico) { e.estado[i] = C_PANICO; e.timer[i] = 0 }
         else if (e.folego[i] < 247) e.folego[i] += 8
         else if (g.zona[c] > 0) { e.estado[i] = C_SALVO }
         else if (rng.f() < 0.12) {
@@ -58,7 +59,7 @@ for (let i = 0; i < e.hi; i++) {
 function civilSalvo(m: Mundo, i: number, c: number, decide: boolean): void {
   const e = m.e, g = m.grade, rng = m.rng
   if (decide) {
-    if (m.perigo[c] <= CAMPO.panicoSalvo) { e.estado[i] = C_PANICO; return }
+    if (perigoEm(m, c) <= CAMPO.panicoSalvo) { e.estado[i] = C_PANICO; return }
     if (rng.f() < 0.08) {
       const ax = rng.f() - 0.5, ay = rng.f() - 0.5, l = Math.sqrt(ax * ax + ay * ay) + 1e-6
       e.vx[i] = (ax / l) * 0.7; e.vy[i] = (ay / l) * 0.7
@@ -71,7 +72,7 @@ function civilSalvo(m: Mundo, i: number, c: number, decide: boolean): void {
 
 function civilHold(m: Mundo, i: number, c: number): void {
   const e = m.e
-  if (m.perigo[c] <= CAMPO.base + 3) { e.estado[i] = C_PANICO; e.folego[i] = 120; return }
+  if (perigoEm(m, c) <= CAMPO.base + 3) { e.estado[i] = C_PANICO; e.folego[i] = 120; return }
   const h = m.holds.find((hh) => hh.id === e.alvo[i])
   if (!h) { e.estado[i] = C_CALMO; return }
   const dx = h.x - e.x[i], dy = h.y - e.y[i]
@@ -85,7 +86,7 @@ function civilPanico(m: Mundo, i: number, c: number, decide: boolean, algum: boo
   const f = e.folego[i]
   e.folego[i] = f > 8 ? f - 8 : 0 // ~13 s de corrida (20 por segundo)
   const vel = VEL.civilPanicoMin + ((VEL.civilPanicoMax - VEL.civilPanicoMin) * e.folego[i]) / 255
-  const pc = m.perigo[c]
+  const pc = perigoEm(m, c)
   // quem tem muro de zona ao alcance continua correndo para ele: so se acalma longe de tudo
   const rumoPortao = m.temSeguranca && m.seguranca[c] < 2 * 90
   // sem muro de zona por perto: segue o soldado mais perto (a tropa escolta ate a zona)
@@ -127,7 +128,7 @@ function civilPanico(m: Mundo, i: number, c: number, decide: boolean, algum: boo
 
   // perigo encostado: foge primeiro
   if (pc <= CAMPO.base + 4) {
-    const n = subir(m.perigo, W, H, g.tipo, PASSA_CIVIL, c)
+    const n = subirPerigo(m, c)
     if (n >= 0) { m.moverParaCelula(i, n, vel, PASSA_CIVIL); return }
   }
   // corredor (sem entrar na horda: se o corredor leva para perto do zumbi, foge)
@@ -139,7 +140,7 @@ function civilPanico(m: Mundo, i: number, c: number, decide: boolean, algum: boo
   if (m.temSeguranca && m.seguranca[c] < 2 * 90) {
     const n = descer(m.seguranca, W, H, g.tipo, PASSA_CIVIL, c)
     if (n >= 0 && !rumoHorda(m, n, pc)) { m.moverParaCelula(i, n, vel, PASSA_CIVIL); return }
-    if (n >= 0) { const f = subir(m.perigo, W, H, g.tipo, PASSA_CIVIL, c); if (f >= 0) { m.moverParaCelula(i, f, vel, PASSA_CIVIL); return } }
+    if (n >= 0) { const f = subirPerigo(m, c); if (f >= 0) { m.moverParaCelula(i, f, vel, PASSA_CIVIL); return } }
   }
   // atras do soldado: chega a 4 m e fica
   if (segue >= 0) {
@@ -151,7 +152,7 @@ function civilPanico(m: Mundo, i: number, c: number, decide: boolean, algum: boo
   }
   // foge
   if (pc <= CAMPO.calma) {
-    const n = subir(m.perigo, W, H, g.tipo, PASSA_CIVIL, c)
+    const n = subirPerigo(m, c)
     if (n >= 0) { m.moverParaCelula(i, n, vel, PASSA_CIVIL); return }
   }
   m.integrar(i, PASSA_CIVIL)
@@ -181,6 +182,6 @@ function soldadoPerto(m: Mundo, i: number, c: number): number {
 
 /** o passo para a celula n leva para junto da horda (zumbi a ~18 m e mais perto que agora)? */
 function rumoHorda(m: Mundo, n: number, pc: number): boolean {
-  const pn = m.perigo[n]
+  const pn = perigoEm(m, n)
   return pn <= CAMPO.panico && pn < pc
 }

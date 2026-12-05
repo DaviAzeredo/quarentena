@@ -102,6 +102,10 @@ function mostrarMenu(): void {
   ;(document.getElementById('m-tela') as HTMLButtonElement).onclick = telaCheia
 }
 
+// celular: o primeiro toque em qualquer lugar ja pede tela cheia e trava deitado (como na Republica;
+// o iPhone nao tem a trava e fica valendo a capa "gire o celular")
+if (matchMedia('(hover: none) and (pointer: coarse)').matches) window.addEventListener('pointerup', () => telaCheia(), { once: true })
+
 function telaCheia(): void {
   if (!matchMedia('(pointer: coarse)').matches) return
   document.documentElement.requestFullscreen?.().then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape').catch(() => {})).catch(() => {})

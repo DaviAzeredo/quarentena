@@ -1,6 +1,7 @@
 import { C_ABRIGADO, C_PANICO, CAMPO, CEL, T_CIVIL, T_SOLDADO } from './constantes.ts'
 import type { Mundo } from './mundo.ts'
 import { interiorDe, posicionarNoNivel } from './predios.ts'
+import { perigoEm } from './campos.ts'
 
 /*
  * MORADORES: a maior parte da cidade comeca em casa, como na vida real.
@@ -74,7 +75,7 @@ function sair(m: Mundo, b: number, panico: boolean): boolean {
   if (!p.portas.length) return false
   // sai pela porta mais longe do zumbi; com zumbi encostado em todas, espera em casa (porta trancada)
   let c = p.portas[0], pm = -1
-  for (const q of p.portas) if (m.perigo[q] > pm) { pm = m.perigo[q]; c = q }
+  for (const q of p.portas) if (perigoEm(m, q) > pm) { pm = perigoEm(m, q); c = q }
   if (pm <= CAMPO.base + 4) return false
   const i = e.criar(T_CIVIL, g.centroX(c) + m.jitter(m.passo + b) * 0.8, g.centroY(c) + m.jitter(m.passo * 3 + b) * 0.8)
   if (i < 0) return false
@@ -98,7 +99,7 @@ export function passoMoradores(m: Mundo): void {
     if (m.moradores[b] <= 0) continue
     const p = ps[b]
     let perigo = false
-    for (const c of p.portas) if (m.perigo[c] <= CAMPO.panico) { perigo = true; break }
+    for (const c of p.portas) if (perigoEm(m, c) <= CAMPO.panico) { perigo = true; break }
     if (perigo && m.fugindo[b] === 0 && !m.alarmado[b]) {
       m.alarmado[b] = 1
       let f = 0

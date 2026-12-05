@@ -1,3 +1,4 @@
+import { VALIDADE_INFO_S } from './reconhecimento.ts'
 import {
   C_SALVO, CEL, CUSTO, G_AGUA, HOLD, MELHORIAS, MURO_AVULSO, NIVEL, PRECO_PENTE, REEMBOLSO, U_ENGENHARIA, U_LOGISTICA, U_PENTES, G_LIVRE, G_MURO, G_PORTAO, G_PREDIO, GUARNICOES, HP, LIMITE, S_POSTO, S_SUBINDO, T_CIVIL, T_SOLDADO, T_ZUMBI,
 } from './constantes.ts'
@@ -79,7 +80,8 @@ export function criarZona(m: Mundo, j: number, pts: number[]): boolean {
   for (const c of muro) if (g.zona[c] > 0) { m.msg(j, 'Zona encosta em outra'); return false }
   const e = m.e
   for (let i = 0; i < e.hi; i++) if (e.tipo[i] === T_ZUMBI && e.camada[i] < 0 && dentro[g.cel(e.x[i], e.y[i])]) { m.msg(j, 'Ha zumbis dentro da area'); return false }
-  for (const b of incluidos) if (m.ocZumb[b] > 0) { m.msg(j, 'Ha zumbis dentro de um predio da area'); return false }
+  // dentro dos predios so vale o que o exercito sabe (soldado no andar ou drone): o desconhecido e risco
+  for (const b of incluidos) if (m.rec.conhecidos(b, m.passo - m.emPassos(VALIDADE_INFO_S)) > 0) { m.msg(j, 'Ha zumbis dentro de um predio da area'); return false }
 
   const custo = CUSTO.zonaBase + muro.length * CEL * CUSTO.muroPorM
   if (!cobrar(m, j, custo)) return false
@@ -104,7 +106,7 @@ export function criarZona(m: Mundo, j: number, pts: number[]): boolean {
         m.segmentos.push(novo); z.segmentos.push(novo.id)
       }
       atual.celulas.push(c)
-      g.tipo[c] = G_MURO; g.seg[c] = atual.id
+      g.tipo[c] = G_MURO; g.seg[c] = atual.id; g.mudou(c)
       const x = c % W, y = (c - x) / W
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         const nx = x + dx, ny = y + dy
@@ -145,7 +147,7 @@ export function criarPortao(m: Mundo, j: number, x: number, y: number): boolean 
   const hpP = HP.portao * engenharia(m, j)
   const p: Segmento = { id: m.segmentos.length, zona: s.zona, dono: j, celulas: cels, hp: hpP, hpMax: hpP, portao: true, rompido: false }
   m.segmentos.push(p); z.segmentos.push(p.id); z.portoes++
-  for (const cc of cels) { g.tipo[cc] = G_PORTAO; g.seg[cc] = p.id }
+  for (const cc of cels) { g.tipo[cc] = G_PORTAO; g.seg[cc] = p.id; g.mudou(cc) }
   g.versao++; m.versaoEstruturas++
   return true
 }
@@ -160,7 +162,7 @@ export function danificarSegmento(m: Mundo, sid: number, dano: number): void {
 export function romper(m: Mundo, s: Segmento): void {
   const g = m.grade
   s.hp = 0; s.rompido = true
-  for (const c of s.celulas) { g.tipo[c] = G_LIVRE; g.seg[c] = -1 }
+  for (const c of s.celulas) { g.tipo[c] = G_LIVRE; g.seg[c] = -1; g.mudou(c) }
   if (s.zona >= 0) m.zonas[s.zona].rompida = true
   if (s.celulas.length) m.eventos.push(4, g.centroX(s.celulas[0]), g.centroY(s.celulas[0]), 0)
   g.versao++; m.versaoEstruturas++
@@ -248,7 +250,7 @@ export function criarGuarnicao(m: Mundo, j: number, p: number, tipo: number, niv
   const gu: Guarnicao = ehMovel(tipo) ? novoEsquadrao(m, j, p, nivel) : {
     id: m.novoId(), predio: p, andar: nivel, tipo, dono: j, pentes: st.pentes + 2 * (m.jogadores[j]?.melhorias[U_PENTES] ?? 0), municao: st.pente, recarga: 0, soldados: [], ativa: true,
     movel: false, modo: 0, dx: 0, dy: 0, ax: pr.cx, ay: pr.cy, campo: null, campoCel: -1, calmo: 0, ameaca: 0, zx: 0, zy: 0,
-    nivel: 1, investido: st.custo, fogo: 0, fx: 0, fy: 0, campoVer: -1, cheio: 0, origem: 1, proxPatrulha: 0, limpar: 0, patrulha: 0, dMelhor: Infinity, tMelhor: 0, tiros: 0, abates: 0, sinais: 0, reabastecer: 0, escolta: 0,
+    nivel: 1, investido: st.custo, fogo: 0, fx: 0, fy: 0, campoVer: -1, cheio: 0, origem: 1, proxPatrulha: 0, limpar: 0, limpaDesde: 0, abortos: 0, limpezas: 0, patrulha: 0, dMelhor: Infinity, tMelhor: 0, tiros: 0, abates: 0, sinais: 0, reabastecer: 0, escolta: 0, postura: 0, posturaAte: 0, posturaAbates: 0, posturaN: 0,
   }
   if (!gu.movel) m.guarnicoes.push(gu)
   else if (!emPrep) gu.modo = Q_ABRIGANDO
@@ -375,7 +377,7 @@ export function criarMuro(m: Mundo, j: number, pts: number[]): boolean {
   for (let k = 0; k < cels.length; k += 6) {
     const s: Segmento = { id: m.segmentos.length, zona: -1, dono: j, celulas: cels.slice(k, k + 6), hp, hpMax: hp, portao: false, rompido: false }
     m.segmentos.push(s)
-    for (const c of s.celulas) { g.tipo[c] = G_MURO; g.seg[c] = s.id }
+    for (const c of s.celulas) { g.tipo[c] = G_MURO; g.seg[c] = s.id; g.mudou(c) }
   }
   // quem ficou em cima do muro desce para o lado
   for (let i = 0; i < e.hi; i++) {

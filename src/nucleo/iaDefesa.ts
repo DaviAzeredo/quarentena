@@ -1,10 +1,12 @@
-import { A_HOLOFOTE, CEL, NIVEL, G_INFANTARIA, G_ATIRADOR, G_METRALHADORA, G_MORTEIRO, G_MURO, G_PORTAO, GUARNICOES, T_CIVIL, T_ZUMBI } from './constantes.ts'
+import { A_HOLOFOTE, CEL, DRONE, NIVEL, G_INFANTARIA, G_ATIRADOR, G_METRALHADORA, G_MORTEIRO, G_MURO, G_PORTAO, GUARNICOES, T_CIVIL, T_ZUMBI } from './constantes.ts'
 import { pontoNoPoligono } from './geom.ts'
 import { TIME_EXERCITO, type Guarnicao, type Mundo } from './mundo.ts'
 import { criarBarricada, criarGuarnicao, criarZona, subirNivel } from './estruturas.ts'
 import { criarEsquadrao } from './esquadroes.ts'
-import { pedirBombardeio, pedirHelicoptero, pedirResgate } from './apoio.ts'
+import { pedirBombardeio, pedirDrone, pedirHelicoptero, pedirResgate } from './apoio.ts'
+import { VALIDADE_INFO_S } from './reconhecimento.ts'
 import { criarArmadilha, iluminado, luzDoDia, sinalizador } from './armadilhas.ts'
+import { NOITE, UM } from './aprendizado.ts'
 
 /**
  * Defesa da IA: script deterministico. Roda dentro da simulacao, entao vale igual
@@ -79,12 +81,16 @@ export function iaDefesaPasso(m: Mundo): void {
     // 1) resgate: teto com gente e zumbi no predio
     if ((jog.recargas.resgate ?? 0) <= m.passo) {
       for (let p = 0; p < m.interiores.length; p++) {
-        if (!m.interiores[p] || m.ocZumb[p] === 0 || m.ocCiv[p] + m.ocSold[p] < 4) continue
+        // so com zumbi que o exercito sabe (soldado no andar ou drone); o pedido exige zona segura
+        if (!m.interiores[p] || m.rec.conhecidos(p, m.passo - m.emPassos(VALIDADE_INFO_S)) === 0 || m.ocCiv[p] + m.ocSold[p] < 4) continue
         if (pedirResgate(m, j, p)) break
       }
     }
     // 2) maior horda
     const d = m.densidadeZumbis(), bw = Math.ceil(m.W / 4), B = 4 * CEL
+    // 2a) drone sobre os predios sem informacao perto dos esquadroes: o exercito so sabe o que ha dentro
+    //     assim (ou entrando), e a missao e conter o surto e limpar os predios
+    droneReconhecimento(m, j, d)
     let melhor = -1, n = 0
     for (let k = 0; k < d.length; k++) if (d[k] > n) { n = d[k]; melhor = k }
     if (melhor < 0) continue
@@ -123,9 +129,76 @@ export function iaDefesaPasso(m: Mundo): void {
     //    Agora: ate 4 esquadroes de rua (patrulham, cacam, escoltam), 2 postos em predio da zona e
     //    o resto sobe nivel.
     const z = m.zonas.find((zz) => zz.dono === j && !zz.caida)
-    if (z) reforcar(m, j, z.pts)
+    if (z) { prepararNoite(m, j, z.pts); reforcar(m, j, z.pts) }
   }
   void T_ZUMBI
+}
+
+/** o drone so vai ate esta distancia de um esquadrao de rua (m): cataloga onde a tropa pode chegar */
+const DRONE_ALCANCE = 300
+/**
+ * Drone de reconhecimento: um no ar por vez. Vai ao predio sem informacao (nada visto em VALIDADE_INFO_S)
+ * ate 300 m de um esquadrao de rua, preferindo os perto da horda da rua e os com moradores (onde o zumbi
+ * entra). Chegou (ou o alvo ja foi visto na passagem): escolhe o proximo a partir de onde esta.
+ */
+function droneReconhecimento(m: Mundo, j: number, d: Int32Array): void {
+  const jog = m.jogadores[j], g = m.grade, e = m.e
+  const esq: number[] = [] // x, y dos esquadroes de rua
+  for (const gu of m.guarnicoes) {
+    if (!gu.ativa || !gu.movel || gu.dono !== j || gu.predio >= 0 || !gu.soldados.length) continue
+    let x = 0, y = 0
+    for (const i of gu.soldados) { x += e.x[i]; y += e.y[i] }
+    esq.push(x / gu.soldados.length, y / gu.soldados.length)
+  }
+  if (!esq.length) return
+  const meu = m.aeronaves.find((a) => a.tipo === 'drone' && a.dono === j)
+  const desde = m.passo - m.emPassos(VALIDADE_INFO_S)
+  if (meu) {
+    const dx = meu.alvoX - meu.x, dy = meu.alvoY - meu.y
+    if (dx * dx + dy * dy > 8 * 8) return // ainda indo (cataloga o caminho todo)
+  } else if ((jog.recargas.drone ?? 0) > m.passo || jog.dinheiro < DRONE.custo + 200) return
+  const ox = meu ? meu.x : esq[0], oy = meu ? meu.y : esq[1]
+  const bw = Math.ceil(m.W / 4), B = 4 * CEL, r2 = DRONE_ALCANCE * DRONE_ALCANCE
+  let melhor = -1, nota = 0
+  for (const p of g.predios) {
+    if (!p.portas.length || m.rec.sabeAlgo(p.id, desde)) continue
+    let perto = false
+    for (let k = 0; k < esq.length && !perto; k += 2) { const dx = p.cx - esq[k], dy = p.cy - esq[k + 1]; perto = dx * dx + dy * dy <= r2 }
+    if (!perto) continue
+    const z = d[Math.floor(p.cy / B) * bw + Math.floor(p.cx / B)] ?? 0
+    const peso = 1 + 4 * z + (m.moradores[p.id] > 0 ? 2 : 0)
+    const dist = Math.sqrt((p.cx - ox) * (p.cx - ox) + (p.cy - oy) * (p.cy - oy))
+    const v = peso / (1 + dist / 60)
+    if (v > nota) { nota = v; melhor = p.id }
+  }
+  if (melhor < 0) return
+  pedirDrone(m, j, g.predios[melhor].cx, g.predios[melhor].cy)
+}
+
+/**
+ * Antes da noite (ultimo minuto do dia e entardecer), exercito que aprende: holofote nos blocos
+ * onde a noite passada mordeu, ate 450 m da zona (ate 2 por noite).
+ */
+function prepararNoite(m: Mundo, j: number, pts: number[]): void {
+  const mem = m.mem
+  if (!mem || !mem.exercito || !mem.anoitecendo || mem.cicloHolofotes === mem.ciclo) return
+  mem.cicloHolofotes = mem.ciclo
+  let zx = 0, zy = 0
+  for (let k = 0; k < pts.length; k += 2) { zx += pts[k]; zy += pts[k + 1] }
+  zx /= pts.length / 2; zy /= pts.length / 2
+  const q = mem.quentes[NOITE], cand: [number, number][] = []
+  for (let k = 0; k < q.length; k += 2) {
+    const x = mem.centroX(q[k]), y = mem.centroY(q[k])
+    // ate onde a patrulha vai (450 m): o holofote ilumina onde a tropa vai lutar a noite
+    if ((x - zx) * (x - zx) + (y - zy) * (y - zy) > 450 * 450 || iluminado(m, x, y)) continue
+    cand.push([q[k + 1], q[k]])
+  }
+  cand.sort((a, b) => b[0] - a[0] || a[1] - b[1])
+  let n = 0
+  for (const [, b] of cand) {
+    if (n >= 2 || m.jogadores[j].dinheiro < 300 + 200) break
+    if (criarArmadilha(m, j, A_HOLOFOTE, mem.centroX(b), mem.centroY(b))) n++
+  }
 }
 
 /** esquadroes de rua e predios da zona que a IA mantem */
@@ -133,7 +206,9 @@ export const IA_RUA = 4
 export const IA_PREDIO = 2
 function reforcar(m: Mundo, j: number, pts: number[]): void {
   const jog = m.jogadores[j], g = m.grade, custo = GUARNICOES[G_INFANTARIA].custo
-  if (jog.dinheiro < custo + 200) return
+  // exercito que aprendeu que a noite custa soldados guarda para o sinalizador do anoitecer ao amanhecer
+  const mem = m.mem, reserva = mem && mem.exercito && (mem.anoitecendo || mem.fase === NOITE) && mem.perdasNoite() >= 2 * UM ? 400 : 0
+  if (jog.dinheiro < custo + 200 + reserva) return
   const minhas = m.guarnicoes.filter((gg) => gg.ativa && gg.dono === j)
   const rua = minhas.filter((gg) => gg.movel && gg.origem === 0).length
   let zx = 0, zy = 0
@@ -153,7 +228,14 @@ function reforcar(m: Mundo, j: number, pts: number[]): void {
   }
   // o resto vira nivel: a unidade de nivel mais baixo (postos primeiro)
   let alvo: Guarnicao | null = null
-  for (const gg of minhas) if (gg.nivel < NIVEL.max && (!alvo || gg.nivel < alvo.nivel || (gg.nivel === alvo.nivel && alvo.movel && !gg.movel))) alvo = gg
+  // aprendido: o posto que combate a mutacao que mais morde por abatida sobe primeiro (ate 2 niveis acima dos outros)
+  const pref = mem && mem.exercito ? mem.postoPreferido : -1
+  if (pref >= 0) {
+    let menor: number = NIVEL.max
+    for (const gg of minhas) if (gg.nivel < menor) menor = gg.nivel
+    for (const gg of minhas) if (gg.tipo === pref && gg.nivel < NIVEL.max && gg.nivel <= menor + 1 && (!alvo || gg.nivel < alvo.nivel)) alvo = gg
+  }
+  if (!alvo) for (const gg of minhas) if (gg.nivel < NIVEL.max && (!alvo || gg.nivel < alvo.nivel || (gg.nivel === alvo.nivel && alvo.movel && !gg.movel))) alvo = gg
   if (alvo) { subirNivel(m, j, alvo.id); return }
   // tudo no nivel maximo: mais tropa de rua (ate o dobro)
   if (rua < 2 * IA_RUA) criarEsquadrao(m, j, zx, zy)

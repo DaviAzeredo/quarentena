@@ -84,6 +84,8 @@ export function criarArmadilha(m: Mundo, j: number, tipo: number, x: number, y: 
   if (tipo === A_MINAS) for (let k = 0; k < st.durabilidade; k++) { const c = celulas[Math.floor((k * celulas.length) / st.durabilidade)]; if (minas.indexOf(c) < 0) minas.push(c) }
   // campo apertado tem menos minas: a carga e o que de fato foi plantado (senao nunca se esgota)
   const a: Armadilha = { id: m.novoId(), tipo, dono: j, x: cx, y: cy, celulas, cargas: tipo === A_MINAS ? minas.length : st.durabilidade, minas, ativa: true }
+  // armDe e Int16: indice ate 32 mil armadilhas por partida
+  if (m.armadilhas.length >= 32767) { jog.dinheiro += st.custo; return false }
   const idx = m.armadilhas.length
   m.armadilhas.push(a)
   for (const c of celulas) m.armDe[c] = idx
@@ -189,7 +191,7 @@ export function demolirPonte(m: Mundo, p: number): void {
   m.ponteHp[p] = 0
   for (let c = 0; c < g.ponte.length; c++) {
     if (g.ponte[c] !== p) continue
-    if (g.tipo[c] === G_LIVRE) g.tipo[c] = G_AGUA
+    if (g.tipo[c] === G_LIVRE) { g.tipo[c] = G_AGUA; g.mudou(c) }
     const k = m.armDe[c]
     if (k >= 0) desativar(m, m.armadilhas[k])
   }

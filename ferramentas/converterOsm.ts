@@ -7,11 +7,13 @@
  */
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { CIDADES } from './cidades.mjs'
-import type { MapaCompacto, PredioMapa, RuaMapa, LinhaMapa } from '../src/nucleo/mapa.ts'
+import type { MapaCompacto, PredioMapa, RuaMapa, LinhaMapa, PonteMapa } from '../src/nucleo/mapa.ts'
 import { mistura } from '../src/nucleo/rng.ts'
 import { areaPoligono, pontoNoPoligono } from '../src/nucleo/geom.ts'
 
 const CEL = 3
+/** pontes de jogo por mapa (pedido do David: no maximo 20). As outras travessias viram aterro (rua que nao cai). */
+const MAX_PONTES = 20
 const LARG: Record<string, [number, number]> = { // largura (m), tipo visual
   motorway: [24, 2], trunk: [20, 2], primary: [16, 2], secondary: [13, 1], tertiary: [11, 1],
   motorway_link: [9, 1], trunk_link: [9, 1], primary_link: [9, 1], secondary_link: [8, 1], tertiary_link: [8, 1],
@@ -105,6 +107,7 @@ for (const cid of CIDADES) {
   const agua = rasterAgua(CEL, 0, 0, W, H, litoral, aguaPol)
   // rios ficam vetoriais (o jogo rasteriza com largura); RLE
   const rleAgua = rle(agua)
+  const { pontesJogo, aterros, trechos } = juntarPontes(pontes, rios, agua, W, H)
   // predio dentro de predio (contorno duplicado, parte de shopping, relacao + way): o maior fica,
   // quem ja esta >= 30% coberto por um maior sai. Grade de ocupacao de 1,5 m.
   const OC = 1.5, ow = Math.ceil(largura / OC), oh = Math.ceil(altura / OC)
@@ -152,7 +155,7 @@ for (const cid of CIDADES) {
   }
 
   const mapa: MapaCompacto = {
-    versao: 1, nome: cid.nome, largura, altura, predios: prediosOk, ruas, agua: [], rios, pontes,
+    versao: 1, nome: cid.nome, largura, altura, predios: prediosOk, ruas, agua: [], rios, pontes: pontesJogo, aterros,
     aguaRaster: { cel: CEL, w: W, h: H, rle: rleAgua },
     verde, areia,
     populacaoSugerida: Math.min(100000, Math.round(areaUtil / 35)),
@@ -168,7 +171,7 @@ for (const cid of CIDADES) {
   let nAgua = 0
   for (const v of agua) nAgua += v
   if (mapa.contexto) console.log('  contexto', mapa.contexto.predios.length, 'predios', mapa.contexto.ruas.length, 'avenidas', `${Math.round(mapa.contexto.x1 - mapa.contexto.x0)}x${Math.round(mapa.contexto.y1 - mapa.contexto.y0)} m`)
-  console.log(cid.id, `${largura}x${altura} m`, 'predios', antesJuntar, '->', prediosOk.length, 'sobrepostos fora', sobrepostos, 'ruas', ruas.length, 'pontes', pontes.length, 'agua', ((100 * nAgua) / (W * H)).toFixed(1) + '%', 'verde', verde.length, 'areia', areia.length, 'pop', mapa.populacaoSugerida, (txt.length / 1024).toFixed(0) + ' KB')
+  console.log(cid.id, `${largura}x${altura} m`, 'predios', antesJuntar, '->', prediosOk.length, 'sobrepostos fora', sobrepostos, 'ruas', ruas.length, 'pontes', trechos, 'trechos ->', pontesJogo.length, 'pontes +', aterros.length, 'aterros', 'agua', ((100 * nAgua) / (W * H)).toFixed(1) + '%', 'verde', verde.length, 'areia', areia.length, 'pop', mapa.populacaoSugerida, (txt.length / 1024).toFixed(0) + ' KB')
 }
 const indice = CIDADES.filter((c) => existsSync(`public/mapas/${c.id}.json`)).map((c) => {
   const m = JSON.parse(readFileSync(`public/mapas/${c.id}.json`, 'utf8'))
@@ -376,4 +379,65 @@ function casca(p: [number, number][]): number[] {
 function corta(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): boolean {
   const o = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px))
   return o(ax, ay, bx, by, cx, cy) !== o(ax, ay, bx, by, dx, dy) && o(cx, cy, dx, dy, ax, ay) !== o(cx, cy, dx, dy, bx, by)
+}
+
+/** celulas (grade de 3 m) cobertas por uma linha com largura */
+function celulasDaLinha(pts: number[], largura: number, W: number, H: number, f: (c: number) => void): void {
+  const r = largura / 2
+  for (let k = 0; k + 3 < pts.length; k += 2) {
+    const ax = pts[k], ay = pts[k + 1], bx = pts[k + 2], by = pts[k + 3]
+    const x0 = Math.max(0, Math.floor((Math.min(ax, bx) - r) / CEL)), x1 = Math.min(W - 1, Math.floor((Math.max(ax, bx) + r) / CEL))
+    const y0 = Math.max(0, Math.floor((Math.min(ay, by) - r) / CEL)), y1 = Math.min(H - 1, Math.floor((Math.max(ay, by) + r) / CEL))
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1
+    for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) {
+      const px = (cx + 0.5) * CEL, py = (cy + 0.5) * CEL
+      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2))
+      const qx = ax + t * dx - px, qy = ay + t * dy - py
+      if (qx * qx + qy * qy <= r * r) f(cy * W + cx)
+    }
+  }
+}
+
+/**
+ * Pontes do jogo: o OSM tem um trecho por pista e por vao (231 nas ilhas). So conta o trecho que passa
+ * sobre agua (viaduto em terra e so rua); trechos a ate 12 m um do outro sobre a agua sao a mesma
+ * travessia (as duas pistas e os vaos), que cai inteira. Ficam as MAX_PONTES travessias mais longas
+ * sobre a agua; as outras viram aterro (rua comum sobre a agua, nao cai), para nao ilhar bairro.
+ */
+function juntarPontes(pontes: LinhaMapa[], rios: LinhaMapa[], agua: Uint8Array, W: number, H: number): { pontesJogo: PonteMapa[]; aterros: LinhaMapa[]; trechos: number } {
+  const molhado = Uint8Array.from(agua)
+  for (const r of rios) celulasDaLinha(r.pts, r.largura, W, H, (c) => { molhado[c] = 1 })
+  // celulas molhadas de cada trecho
+  const cels: number[][] = pontes.map((p) => { const out: number[] = []; celulasDaLinha(p.pts, p.largura, W, H, (c) => { if (molhado[c]) out.push(c) }); return out })
+  const sobre = pontes.map((_, k) => k).filter((k) => cels[k].length > 0)
+  // uniao por proximidade (12 m = 4 celulas) sobre a agua
+  const pai = pontes.map((_, k) => k)
+  const raiz = (k: number): number => { while (pai[k] !== k) { pai[k] = pai[pai[k]]; k = pai[k] } return k }
+  const dono = new Int32Array(W * H).fill(-1)
+  for (const k of sobre) for (const c of cels[k]) {
+    const x = c % W, y = (c - x) / W
+    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+      const nx = x + dx, ny = y + dy
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue
+      const o = dono[ny * W + nx]
+      if (o >= 0 && raiz(o) !== raiz(k)) pai[raiz(o)] = raiz(k)
+    }
+    dono[c] = k
+  }
+  const grupos = new Map<number, number[]>()
+  for (const k of sobre) { const r = raiz(k); if (!grupos.has(r)) grupos.set(r, []); grupos.get(r)!.push(k) }
+  // tamanho da travessia: celulas molhadas distintas do grupo
+  const lista = [...grupos.values()].map((ks) => { const u = new Set<number>(); for (const k of ks) for (const c of cels[k]) u.add(c); return { ks, n: u.size, min: Math.min(...ks) } })
+  lista.sort((a, b) => b.n - a.n || a.min - b.min)
+  const pontesJogo: PonteMapa[] = [], aterros: LinhaMapa[] = []
+  lista.forEach((g, i) => {
+    const ks = g.ks.slice().sort((a, b) => cels[b].length - cels[a].length || a - b)
+    if (i < MAX_PONTES) {
+      const [p0, ...resto] = ks
+      const pt: PonteMapa = { pts: pontes[p0].pts, largura: pontes[p0].largura }
+      if (resto.length) pt.partes = resto.map((k) => ({ pts: pontes[k].pts, largura: pontes[k].largura }))
+      pontesJogo.push(pt)
+    } else for (const k of ks) aterros.push({ pts: pontes[k].pts, largura: pontes[k].largura })
+  })
+  return { pontesJogo, aterros, trechos: pontes.length }
 }

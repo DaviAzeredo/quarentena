@@ -29,6 +29,14 @@ const centro = (s: Simulacao, id: number): [number, number] => {
 }
 const NOITE = 700 * 2.5 // passo no meio da noite (dia 600 s + entardecer 60 s)
 
+/** um drone por cima do ponto durante um passo: o exercito so sabe o que ha dentro do predio assim (ou entrando) */
+function dronePassa(s: Simulacao, x: number, y: number): void {
+  const m = s.m
+  m.aeronaves.push({ id: m.novoId(), tipo: 'drone', dono: 0, x, y, z: 28, ang: 0, alvoX: x, alvoY: y, predio: -1, fase: 1, t: 0, municao: 0, cargas: 0, embarcados: 0 })
+  s.passoMundo()
+  m.aeronaves = m.aeronaves.filter((a) => a.tipo !== 'drone')
+}
+
 describe('exercito: esquadroes', () => {
   it('dois esquadroes patrulhando nao vao ao mesmo grupo de zumbis', () => {
     const s = sim(mapa()), m = s.m
@@ -55,6 +63,7 @@ describe('exercito: esquadroes', () => {
     }
     m.e.criar(T_CIVIL, 580, 580)
     m.contarPopulacao()
+    dronePassa(s, 200, 236); dronePassa(s, 338, 168) // o exercito so sabe dos zumbis la dentro pelo drone
     for (let t = 0; t < 30 && !gu.limpar; t++) s.passoMundo()
     expect(gu.limpar).toBe(1)
     expect(gu.predio).toBe(1)

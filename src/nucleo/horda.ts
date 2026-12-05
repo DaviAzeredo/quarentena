@@ -102,6 +102,7 @@ export function mutar(m: Mundo, j: number, x: number, y: number, tipo: number): 
   }
   if (!gastar(m, j, st.custo)) return false
   e.sub[melhor] = tipo; e.hp[melhor] = st.hp
+  if (m.mem) m.mem.foco(e.x[melhor], e.y[melhor])
   if (tipo === M_ESTALADOR) { e.estado[melhor] = Z_EMBOSCADA; e.alvo[melhor] = predio; e.folego[melhor] = 0 }
   return true
 }
@@ -124,6 +125,7 @@ export function novoFoco(m: Mundo, j: number, x: number, y: number): boolean {
   if (melhor < 0) { m.msg(j, 'Nenhum civil exposto a 25 m'); return false }
   if (!gastar(m, j, BIOMASSA.novoFoco)) return false
   if (!recarga(m, j, 'novoFoco', RECARGA.novoFoco)) { m.jogadores[j].biomassa += BIOMASSA.novoFoco; return false }
+  if (m.mem) m.mem.foco(e.x[melhor], e.y[melhor])
   m.infectar(melhor, j)
   return true
 }
@@ -160,7 +162,9 @@ function evolucaoNatural(m: Mundo): void {
   const total = cont[0] + cont[1] + cont[2] + cont[3]
   for (const ev of EVOLUCAO) {
     if (t < ev.aPartirS) continue
-    let falta = Math.min(4, Math.floor(total * ev.fracao) - cont[ev.sub])
+    // horda que aprende: a cota segue a eficacia do tipo nesta fase do dia (x0,5 a x2)
+    const cota = m.mem && m.mem.horda ? Math.floor((total * ev.fracao * m.mem.fatorCota(ev.sub)) / 64) : Math.floor(total * ev.fracao)
+    let falta = Math.min(4, cota - cont[ev.sub])
     if (falta <= 0) continue
     if (ev.sub === M_BAIACU) {
       // o baiacu sai das colonias: um estalador antigo de colonia cheia incha e sai pela porta
