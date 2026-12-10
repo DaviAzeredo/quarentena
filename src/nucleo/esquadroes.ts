@@ -1,15 +1,15 @@
 import { C_PANICO, CEL, G_LIVRE, GUARNICOES, HP, INF, NIVEL, S_POSTO, S_SUBINDO, SINALIZADOR, T_CIVIL, T_SOLDADO, T_ZUMBI, VEL, U_PENTES } from './constantes.ts'
 import { iluminado, visaoSemLuz } from './armadilhas.ts'
-import { descer } from './campo.ts'
-import { MAPA_MUITO_GRANDE } from './campos.ts'
+import { CampoJanela, calcularJanela, descerJanela } from './campo.ts'
 import { FASE_COMBATE, TIME_EXERCITO, type Guarnicao, type Mundo } from './mundo.ts'
 
 /** soldado atravessa muro e portao da zona (escada de servico): [livre, predio, agua, muro, portao] */
-const PASSA_SOLDADO = Uint8Array.from([1, 0, 0, 1, 1])
+const PASSA_SOLDADO = Uint8Array.from([1, 0, 0, 1, 1, 0, 0])
 import { entrarPredio } from './predios.ts'
 import { cosseno, seno } from './trig.ts'
 import { NOITE, SEGURAR } from './aprendizado.ts'
 import { VALIDADE_INFO_S } from './reconhecimento.ts'
+import { lentoEm } from './armadilhasHorda.ts'
 
 /**
  * Esquadroes moveis (infantaria). Andam pela rua como os zumbis, mas com cabeca:
@@ -47,15 +47,19 @@ const d2 = (x: number, y: number) => x * x + y * y
 export function ehMovel(tipo: number): boolean { return tipo === 0 }
 
 /** novo esquadrao na rua (preparacao: aparece; combate: desembarca de paraquedas no ponto) */
-export function criarEsquadrao(m: Mundo, j: number, x: number, y: number): boolean {
-  if (m.timeDe(j) !== TIME_EXERCITO) return false
-  const st = GUARNICOES[0], g = m.grade
+export function criarEsquadrao(m: Mundo, j: number, x: number, y: number): boolean { return !!esquadraoNaRua(m, j, x, y, GUARNICOES[0].custo, true) }
+
+/** esquadrao de 8 na celula livre perto de (x, y), pelo preco dado (base militar: o preco da base) */
+export function esquadraoNaRua(m: Mundo, j: number, x: number, y: number, custo: number, avisar: boolean): Guarnicao | null {
+  if (m.timeDe(j) !== TIME_EXERCITO) return null
+  const g = m.grade
   const c = m.celulaLivrePerto(x, y, (cc) => g.tipo[cc] === G_LIVRE, 6)
-  if (c < 0) { m.msg(j, 'Toque na rua para desembarcar a tropa'); return false }
+  if (c < 0) { if (avisar) m.msg(j, 'Toque na rua para desembarcar a tropa'); return null }
   const jog = m.jogadores[j]
-  if (jog.dinheiro < st.custo) { m.msg(j, 'Orcamento insuficiente (' + st.custo + ')'); return false }
-  jog.dinheiro -= st.custo
+  if (jog.dinheiro < custo) { if (avisar) m.msg(j, 'Orcamento insuficiente (' + custo + ')'); return null }
+  jog.dinheiro -= custo
   const gu = novoEsquadrao(m, j, -1, 0)
+  gu.investido = custo
   gu.ax = gu.dx = g.centroX(c); gu.ay = gu.dy = g.centroY(c)
   for (let k = 0; k < SOLDADOS_ESQUADRAO; k++) {
     // anel de 2,5 m em volta do ponto, mas so em celula livre (no predio o soldado ficava preso)
@@ -68,7 +72,7 @@ export function criarEsquadrao(m: Mundo, j: number, x: number, y: number): boole
   }
   gu.cheio = gu.soldados.length
   m.versaoEstruturas++
-  return true
+  return gu
 }
 
 export function novoEsquadrao(m: Mundo, j: number, predio: number, andar: number): Guarnicao {
@@ -193,37 +197,59 @@ function limiteTrajeto(m: Mundo, gu: Guarnicao, x: number, y: number): number {
 }
 
 /**
- * Campo de caminho do esquadrao (13 MB cada no mapa das ilhas). No mapa muito grande o campo de um
- * esquadrao que caiu volta para um conjunto e e reaproveitado pelo proximo. Nunca se tira o campo de
- * um esquadrao ativo: com 6 campos para 8 esquadroes eles se revezavam e recalculavam a cada passo
- * (240 ms por passo).
+ * BFS grande (trajeto longo): no maximo um por passo. Trinta esquadroes recebendo ordem no mesmo
+ * passo faziam picos de 87 ms (cada BFS longo, ~35 ms). Quem passa do teto anda no campo antigo
+ * por um passo e calcula no seguinte.
  */
-function garantirCampo(m: Mundo, gu: Guarnicao): Uint16Array {
-  const n = m.grade.tipo.length
-  if (gu.campo) return gu.campo
-  if (n <= MAPA_MUITO_GRANDE) { gu.campo = new Uint16Array(n); return gu.campo }
-  const cs = m.camposEsquadrao
-  let slot = cs.find((s) => !s.gu || !s.gu.ativa)
-  if (!slot) { slot = { buf: new Uint16Array(n), gu: null, usado: 0 }; cs.push(slot) }
-  if (slot.gu) slot.gu.campo = null
-  slot.gu = gu
-  gu.campo = slot.buf
-  gu.campoCel = -1
-  slot.usado = m.passo
-  return slot.buf
+const LIMITE_GRANDE = 300
+function podeBfsGrande(m: Mundo): boolean {
+  if (m.bfsGrandePasso !== m.passo) { m.bfsGrandePasso = m.passo; m.bfsGrandes = 0 }
+  if (m.bfsGrandes >= 1) return false
+  m.bfsGrandes++
+  return true
 }
 
-/** campo de caminho ate a ancora (recalculado so quando a ancora muda de celula) */
-function campoAte(m: Mundo, gu: Guarnicao, x: number, y: number, limite = RAIO_CAMPO): Uint16Array {
-  const g = m.grade, c = m.celulaLivrePerto(x, y, (cc) => PASSA_SOLDADO[g.tipo[cc]] === 1, 4)
-  garantirCampo(m, gu)
-  // grade mudou (muro novo, ponte caida): o caminho guardado pode passar por onde nao da mais
-  if (c >= 0 && (c !== gu.campoCel || gu.campoVer !== g.versao)) {
-    m.fontes[0] = c
-    m.calc.calcular(gu.campo!, g.tipo, PASSA_SOLDADO, m.fontes, null, 1, limite)
-    gu.campoCel = c; gu.campoVer = g.versao
+/**
+ * campo de caminho ate a ancora (recalculado so quando a ancora muda de celula, a grade muda ou o
+ * limite pedido cresce). Recortado na janela alcancada: custa o trajeto, nao o mapa.
+ */
+/**
+ * Trajeto longo: o BFS so cresce numa elipse entre a ancora e o soldado mais perto dela (soma das
+ * distancias ate 1,3x a reta + folga). O circulo de 2,5x a reta varria ~20x mais celulas. Se o
+ * desvio nao cabe (o soldado ficou fora do campo), a proxima tentativa dobra a folga; sem nenhum
+ * soldado na rua, nao ha elipse.
+ */
+const elipse = new Float64Array(5)
+function campoAte(m: Mundo, gu: Guarnicao, x: number, y: number, limite = RAIO_CAMPO): CampoJanela {
+  const g = m.grade, e = m.e, c = m.celulaLivrePerto(x, y, (cc) => PASSA_SOLDADO[g.tipo[cc]] === 1, 4)
+  if (!gu.campo) { gu.campo = new CampoJanela(g.W); gu.campoCel = -1 }
+  // soldado na rua sem caminho no campo atual (desvio maior que a elipse): refaz com folga maior
+  let semCaminho = false
+  if (gu.campo.w > 0 && c === gu.campoCel) {
+    for (const i of gu.soldados) if (e.tipo[i] === T_SOLDADO && e.camada[i] < 0) { semCaminho = gu.campo.ler(g.cel(e.x[i], e.y[i])) === INF; break }
   }
-  return gu.campo!
+  // grade mudou (muro novo, ponte caida): o caminho guardado pode passar por onde nao da mais
+  if (c >= 0 && (c !== gu.campoCel || gu.campoVer !== g.versao || limite > (gu.campoLim ?? 0) || (semCaminho && (gu.folga ?? 1) < 8))) {
+    if (limite > LIMITE_GRANDE && gu.campo.w > 0 && !podeBfsGrande(m)) return gu.campo
+    if (c !== gu.campoCel) gu.folga = 1
+    else if (semCaminho) gu.folga = (gu.folga ?? 1) * 2
+    m.fontes[0] = c
+    let el: Float64Array | null = null
+    if (limite > LIMITE_GRANDE) {
+      let sx = -1, sy = -1, md = Infinity
+      for (const i of gu.soldados) if (e.tipo[i] === T_SOLDADO && e.camada[i] < 0) { const dd = d2(e.x[i] - x, e.y[i] - y); if (dd < md) { md = dd; sx = e.x[i]; sy = e.y[i] } }
+      if (sx >= 0) {
+        const ax = g.centroX(c) / CEL, ay = g.centroY(c) / CEL, bx = sx / CEL, by = sy / CEL
+        const reta = Math.sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by))
+        elipse[0] = ax; elipse[1] = ay; elipse[2] = bx; elipse[3] = by
+        elipse[4] = reta * (1 + 0.3 * (gu.folga ?? 1)) + 30 * (gu.folga ?? 1)
+        el = elipse
+      }
+    }
+    calcularJanela(m.calc, gu.campo, m.rascunhoCampo(), m.toqueCampo, g.tipo, PASSA_SOLDADO, m.fontes, 1, limite, el)
+    gu.campoCel = c; gu.campoVer = g.versao; gu.campoLim = limite
+  }
+  return gu.campo
 }
 
 /** decisao tatica do esquadrao: a cada 2 passos (0,8 s) */
@@ -365,10 +391,11 @@ function decidir(m: Mundo, gu: Guarnicao): void {
  * mais perto), sem atacar horda maior que 3x o esquadrao; sem horda, o predio com mais gente em
  * casa perto (a tropa passando faz o predio evacuar para a zona); sem isso, um ponto a 80-140 m.
  */
-/** raios de busca da patrulha (m): perto primeiro; sem nada, mais longe; sem nada, o mapa inteiro */
-const RAIOS_PATRULHA = [220, 450, Infinity]
-/** mapa muito grande: o "mapa inteiro" custava 300 ms por patrulha (BFS de 6,7 milhoes de celulas); ali o ultimo raio e 1 km */
-const RAIOS_PATRULHA_GRANDE = [220, 450, 1000]
+/**
+ * raios de busca da patrulha (m): perto primeiro; sem nada, mais longe; sem nada, 1 km. O "mapa
+ * inteiro" custava 35 ms por patrulha na Zona Sul e 300 ms nas ilhas (BFS de milhoes de celulas).
+ */
+const RAIOS_PATRULHA = [220, 450, 1000]
 /** abrigado: o andar visto ha menos de 10 s conta como sabido agora */
 const FRESCO_S = 10
 function patrulhar(m: Mundo, gu: Guarnicao, cx: number, cy: number): void {
@@ -380,28 +407,40 @@ function patrulhar(m: Mundo, gu: Guarnicao, cx: number, cy: number): void {
   // sem municao nao caca (a decisao manda repor na zona)
   if (semMunicao(gu)) return
   // onde da para chegar a pe: um campo a partir do esquadrao (um patio fechado ficava INF e o
-  // esquadrao empurrava a parede para sempre). Reusa o campo da ancora, que se refaz depois.
-  garantirCampo(m, gu)
+  // esquadrao empurrava a parede para sempre). Campo proprio da patrulha: o da ancora fica.
   const c0 = m.celulaLivrePerto(cx, cy, (cc) => PASSA_SOLDADO[g.tipo[cc]] === 1, 4)
   if (c0 < 0) return
-  m.fontes[0] = c0
-  m.calc.calcular(gu.campo!, g.tipo, PASSA_SOLDADO, m.fontes, null, 1, Math.round((RAIOS_PATRULHA[1] / CEL) * 2 * 1.5))
-  gu.campoCel = -1
-  let campo = gu.campo!
-  const chega = (x: number, y: number, r = 4) => m.celulaLivrePerto(x, y, (cc) => g.tipo[cc] === G_LIVRE && campo[cc] !== INF, r)
+  if (!m.campoPatrulha) m.campoPatrulha = new CampoJanela(g.W)
+  const campo = m.campoPatrulha
+  const bfs = (raio: number): void => { m.fontes[0] = c0; calcularJanela(m.calc, campo, m.rascunhoCampo(), m.toqueCampo, g.tipo, PASSA_SOLDADO, m.fontes, 1, Math.round((raio / CEL) * 2 * 1.5)) }
+  bfs(RAIOS_PATRULHA[1])
+  // longe (raio de 1 km): sem BFS (era o pico de 17-27 ms do passo); escolhe pela reta x1,3 e o campo
+  // em elipse da viagem confere o caminho (sem caminho, a folga cresce e o esquadrao desiste se empacar)
+  let longe = false
+  const chega = (x: number, y: number, r = 4) => m.celulaLivrePerto(x, y, (cc) => g.tipo[cc] === G_LIVRE && (longe || campo.ler(cc) !== INF), r)
   // distancia de verdade: o caminho a pe (custo 2 por celula de 3 m), nunca menos que a reta.
   // Pela reta o esquadrao escolhia um predio do outro lado da lagoa e andava 1,8 km.
-  const anda = (c: number, reta: number) => Math.max(reta, campo[c] * CEL * 0.5)
+  const anda = (c: number, reta: number) => (longe ? reta * 1.3 : Math.max(reta, campo.ler(c) * CEL * 0.5))
   const d = m.densidadeZumbis(), bw = Math.ceil(g.W / 4), bh = Math.ceil(g.H / 4), B = 4 * CEL
   const desdeInfo = m.passo - m.emPassos(VALIDADE_INFO_S)
   let alvo = -1, nota = 0, predio = -1
-  for (const raio of g.tipo.length > MAPA_MUITO_GRANDE ? RAIOS_PATRULHA_GRANDE : RAIOS_PATRULHA) {
-    // ultimo raio: o mapa todo (o surto pode ter andado para longe); o campo passa a ser sem limite
-    if (raio === Infinity) { m.fontes[0] = c0; m.calc.calcular(gu.campo!, g.tipo, PASSA_SOLDADO, m.fontes, null, 1, 60000); campo = gu.campo! }
-    else if (raio > RAIOS_PATRULHA[1]) { m.fontes[0] = c0; m.calc.calcular(gu.campo!, g.tipo, PASSA_SOLDADO, m.fontes, null, 1, Math.round((raio / CEL) * 2 * 1.5)); campo = gu.campo! }
+  // ha algo para cacar ate `raio`? (horda na rua ou predio com zumbi sabido): sem isso o BFS grande nao roda
+  const temAlvo = (raio: number): boolean => {
+    const r = Math.ceil(raio / B), bx0 = Math.floor(cx / B), by0 = Math.floor(cy / B)
+    for (let by = Math.max(0, by0 - r); by <= Math.min(bh - 1, by0 + r); by++) for (let bx = Math.max(0, bx0 - r); bx <= Math.min(bw - 1, bx0 + r); bx++) {
+      const z = d[by * bw + bx]
+      if (z > 0 && z <= n * 4 && d2((bx + 0.5) * B - cx, (by + 0.5) * B - cy) <= raio * raio) return true
+    }
+    for (const p of g.predios) { const z = m.rec.conhecidos(p.id, desdeInfo); if (z > 0 && z <= n && p.portas.length && d2(p.cx - cx, p.cy - cy) <= raio * raio) return true }
+    return false
+  }
+  for (const raio of RAIOS_PATRULHA) {
+    // ultimo raio: 1 km (o surto pode ter andado para longe), so se ha o que cacar la
+    // (o BFS de 1 km entra no teto de um BFS grande por passo; sem vez, tenta no proximo passo)
+    if (raio > RAIOS_PATRULHA[1]) { if (!temAlvo(raio)) break; longe = true }
     // 1) horda na rua: bloco de 12 m com zumbis (mais peso onde ha civil); ate 4x o esquadrao (a
     //    tatica recua se apertar)
-    const r = raio === Infinity ? Math.max(bw, bh) : Math.ceil(raio / B), bx0 = Math.floor(cx / B), by0 = Math.floor(cy / B)
+    const r = Math.ceil(raio / B), bx0 = Math.floor(cx / B), by0 = Math.floor(cy / B)
     for (let by = Math.max(0, by0 - r); by <= Math.min(bh - 1, by0 + r); by++) for (let bx = Math.max(0, bx0 - r); bx <= Math.min(bw - 1, bx0 + r); bx++) {
       const z = d[by * bw + bx]
       if (z === 0 || z > n * 4) continue
@@ -426,13 +465,16 @@ function patrulhar(m: Mundo, gu: Guarnicao, cx: number, cy: number): void {
       const dist = Math.sqrt(d2(p.cx - cx, p.cy - cy))
       if (dist > raio) continue
       const peso = z * 2 * (m.ocCiv[p.id] > 0 ? 2 : 1)
-      if (peso / (1 + dist / 60) <= nota || campo[p.portas[0]] === INF) continue
+      if (peso / (1 + dist / 60) <= nota || (!longe && campo.ler(p.portas[0]) === INF)) continue
       const dc = anda(p.portas[0], dist), v = peso / (1 + dc / 60)
       if (v <= nota || dc > raio * 1.5 || tomado(m, gu, p.cx, p.cy, p.id)) continue
       nota = v; predio = p.id; alvo = p.portas[0]
     }
     if (alvo >= 0) break
   }
+  const alvoLonge = longe
+  longe = false
+  void alvoLonge
   if (predio >= 0) { gu.modo = Q_ABRIGANDO; gu.predio = predio; gu.andar = 0; gu.limpar = 1; gu.limpaDesde = m.passo; gu.limpezas++; gu.calmo = 0; gu.dMelhor = Infinity; gu.tMelhor = m.passo; return }
   // sem horda a vista, exercito da IA que aprende: vai onde o surto costuma abrir e morder (nesta fase do dia)
   const mem = m.mem
@@ -453,7 +495,7 @@ function patrulhar(m: Mundo, gu: Guarnicao, cx: number, cy: number): void {
     //    sem zona nao ha para onde evacuar, e o esquadrao ficava escolhendo o predio do lado)
     let pn = 0
     for (const p of g.predios) {
-      if (m.moradores[p.id] <= 0 || !p.portas.length || m.evacuando[p.id] || campo[p.portas[0]] === INF) continue
+      if (m.moradores[p.id] <= 0 || !p.portas.length || m.evacuando[p.id] || campo.ler(p.portas[0]) === INF) continue
       const dist = Math.sqrt(d2(p.cx - cx, p.cy - cy))
       if (dist > RAIOS_PATRULHA[0] || dist < 30) continue
       const v = m.moradores[p.id] / (1 + dist / 60)
@@ -537,6 +579,8 @@ export function passoEsquadroes(m: Mundo): void {
   for (const gu of m.guarnicoes) {
     if (!gu.ativa || !gu.movel) continue
     if (((gu.id + m.passo) & 1) === 0) decidir(m, gu)
+    // blindado nao entra em predio (qualquer ordem de abrigo vira parada na rua)
+    if (gu.apc && (gu.modo === Q_ABRIGANDO || gu.predio >= 0)) { gu.modo = Q_PARADO; gu.predio = -1; gu.limpar = 0; gu.calmo = 0 }
     // ancora do movimento
     let ancX = gu.ax, ancY = gu.ay, limite = RAIO_CAMPO
     if (gu.modo === Q_MOVENDO) { ancX = gu.dx; ancY = gu.dy; limite = limiteTrajeto(m, gu, ancX, ancY) }
@@ -548,7 +592,11 @@ export function passoEsquadroes(m: Mundo): void {
       // a porta pode estar longe (caca pelo mapa): o campo ate ela nao pode parar em 180 m
       limite = limiteTrajeto(m, gu, ancX, ancY)
     }
-    const campo = gu.modo === Q_COMBATE ? null : campoAte(m, gu, ancX, ancY, limite)
+    // campo so com alguem na rua (todos dentro do predio: o caminho da rua nao serve, e o limite sem
+    // soldado na rua era o mapa inteiro)
+    let algumNaRua = false
+    for (const i of gu.soldados) if (e.tipo[i] === T_SOLDADO && e.camada[i] < 0) { algumNaRua = true; break }
+    const campo = gu.modo === Q_COMBATE || !algumNaRua ? null : campoAte(m, gu, ancX, ancY, limite)
     // anda enquanto atira, corre sem atirar: recuando ou indo para o predio o esquadrao para de atirar e corre
     const corre = gu.modo === Q_RECUANDO || gu.modo === Q_ABRIGANDO
     const n = gu.soldados.length
@@ -570,12 +618,12 @@ export function passoEsquadroes(m: Mundo): void {
       if (portaAbrigo >= 0) {
         const px = g.centroX(portaAbrigo), py = g.centroY(portaAbrigo), ddx = px - e.x[i], ddy = py - e.y[i]
         if (c === portaAbrigo || ddx * ddx + ddy * ddy < CEL * CEL * 1.5) { m.celDe[i] = portaAbrigo; entrarPredio(m, i, gu.predio); e.estado[i] = S_SUBINDO; m.celDe[i] = -1; continue }
-        if (campo && campo[c] !== INF && campo[c] > 2) { const nx = descer(campo, W, H, g.tipo, PASSA_SOLDADO, c); if (nx >= 0) { m.moverParaCelula(i, nx, VEL.soldadoCorrendo, PASSA_SOLDADO); continue } }
+        if (campo && campo.ler(c) !== INF && campo.ler(c) > 2) { const nx = descerJanela(campo, W, H, g.tipo, PASSA_SOLDADO, c); if (nx >= 0) { m.moverParaCelula(i, nx, VEL.soldadoCorrendo, PASSA_SOLDADO); continue } }
         m.mover(i, ddx, ddy, VEL.soldadoCorrendo, PASSA_SOLDADO)
         continue
       }
       // quem esta mirando anda devagar (atira andando); sem alvo, corre
-      const vel = gu.escolta ? VEL_ESCOLTA : !corre && e.mira[i] >= 0 ? VEL.soldadoAtirando : VEL.soldadoCorrendo
+      const vel = (gu.escolta ? VEL_ESCOLTA : !corre && e.mira[i] >= 0 ? VEL.soldadoAtirando : VEL.soldadoCorrendo) * (m.nBile ? lentoEm(m, c) : 1)
       // kiting: zumbi encostado -> passo para tras (atirando, na marcha de quem atira)
       const perto = zumbiMaisPerto(m, i, c, W, H)
       if (perto >= 0) {
@@ -588,8 +636,9 @@ export function passoEsquadroes(m: Mundo): void {
       const tx = ancX + r * cosseno(ang), ty = ancY + r * seno(ang)
       const dx = tx - e.x[i], dy = ty - e.y[i], d2 = dx * dx + dy * dy
       if (d2 < 0.6) { e.vx[i] = 0; e.vy[i] = 0; continue }
-      if (campo && campo[c] !== INF && campo[c] > 6) {
-        const nx = descer(campo, W, H, g.tipo, PASSA_SOLDADO, c)
+      const vc = campo ? campo.ler(c) : INF
+      if (vc !== INF && vc > 6) {
+        const nx = descerJanela(campo!, W, H, g.tipo, PASSA_SOLDADO, c)
         if (nx >= 0) { m.moverParaCelula(i, nx, vel, PASSA_SOLDADO); continue }
       }
       m.mover(i, dx, dy, Math.min(vel, Math.sqrt(d2) / 0.4), PASSA_SOLDADO)

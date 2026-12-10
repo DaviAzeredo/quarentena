@@ -112,12 +112,15 @@ void main() {
   float dif = max(dot(n, normalize(uLuz)), 0.0);
   float ceu = 0.40 + 0.18 * n.y;
   vec3 cor = base * (ceu * vec3(0.78, 0.86, 1.0) + dif * vec3(1.05, 0.93, 0.78) * 0.85);
-  // noite: tudo escurece menos a janela acesa
-  cor *= mix(1.0, mix(0.32, 1.15, acesa), uNoite);
+  // noite: tudo escurece para o ardosia frio (#1e293b do tema) menos a janela acesa
+  cor *= mix(vec3(1.0), mix(vec3(0.26, 0.31, 0.42), vec3(1.15), acesa), uNoite);
   if (uAltura > 0.5) cor = calor(vAlt) * (0.55 + 0.45 * max(dot(n, normalize(uLuz)), 0.0) + 0.15 * n.y);
   float f = 1.0 - exp(-pow(vDist * uNevoaDens, 2.0));
   gl_FragColor = vec4(mix(cor, uNevoaCor * mix(1.0, 0.35, uNoite), f), 1.0);
 }`
+
+/** altura do toco que sobra do predio desabado (o shader corta acima de corte - 0.5) */
+const CORTE_CAIDO = 1.6
 
 /** Todos os predios numa geometria so, com corte por predio via textura. */
 /** alcance do desenho das janelas por nivel de qualidade (m da camera) */
@@ -246,10 +249,18 @@ export class Predios {
   camadaAltura(ligar: boolean): void { this.mat.uniforms.uAltura.value = ligar ? 1 : 0 }
   noite(n: number): void { this.mat.uniforms.uNoite.value = n }
 
+  /** predios que vieram abaixo: cortados rente ao chao (o monte de escombro e de render/estruturas) */
+  private caidos = new Set<number>()
+  desabados(l: number[]): void {
+    let mudou = false
+    for (const b of l) if (!this.caidos.has(b)) { this.caidos.add(b); this.fecharLajes(b); this.dadosCorte[b] = CORTE_CAIDO; mudou = true }
+    if (mudou) this.corte.needsUpdate = true
+  }
+
   /** abre o predio em corte ate o nivel (mostra lajes, escada e quem esta dentro) */
   abrir(b: number, nivel: number): void {
     const p = this.grade.predios[b]
-    if (!p) return
+    if (!p || this.caidos.has(b)) return
     nivel = Math.max(0, Math.min(p.andares, nivel))
     this.dadosCorte[b] = nivel * PE_DIREITO + 2.6
     this.corte.needsUpdate = true
@@ -275,7 +286,7 @@ export class Predios {
   }
 
   fechar(b: number): void {
-    this.dadosCorte[b] = 0
+    this.dadosCorte[b] = this.caidos.has(b) ? CORTE_CAIDO : 0
     this.corte.needsUpdate = true
     this.fecharLajes(b)
   }

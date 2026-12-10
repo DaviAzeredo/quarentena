@@ -1,4 +1,4 @@
-import { C_SALVO, CEL, DRONE, DT, G_LIVRE, PE_DIREITO, RECARGA, S_POSTO, T_CIVIL, T_SOLDADO, T_VAZIO } from './constantes.ts'
+import { C_SALVO, CEL, DRONE, DT, G_LIVRE, OPS, PE_DIREITO, RECARGA, S_POSTO, T_CIVIL, T_SOLDADO, T_VAZIO } from './constantes.ts'
 import { novoEsquadrao } from './esquadroes.ts'
 import { explosao } from './combate.ts'
 import { TIME_EXERCITO, type Aeronave, type Mundo } from './mundo.ts'
@@ -161,12 +161,15 @@ export function passoApoio(m: Mundo): void {
   if (m.bombardeios.length) {
     const resto = []
     for (const b of m.bombardeios) {
-      if (m.passo >= b.t && b.impactos < IMPACTOS) {
-        const f = b.impactos / (IMPACTOS - 1)
-        explosao(m, b.ax + (b.bx - b.ax) * f, b.ay + (b.by - b.ay) * f, 11, 2000, b.dono, 320)
+      const n = b.pesado ? OPS.pesado.impactos : IMPACTOS
+      if (m.passo >= b.t && b.impactos < n) {
+        const f = b.impactos / (n - 1), x = b.ax + (b.bx - b.ax) * f, y = b.ay + (b.by - b.ay) * f
+        // ataque pesado: derruba todo predio que pegar (com ou sem Demolicao)
+        if (b.pesado) explosao(m, x, y, OPS.pesado.raio, OPS.pesado.dano, b.dono, 1e6, true)
+        else explosao(m, x, y, 11, 2000, b.dono, 320)
         b.impactos++
       }
-      if (b.impactos < IMPACTOS) resto.push(b)
+      if (b.impactos < n) resto.push(b)
     }
     m.bombardeios = resto
   }

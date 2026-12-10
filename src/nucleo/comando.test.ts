@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MapaCompacto } from './mapa.ts'
 import { Simulacao } from './sim.ts'
 import { FASE_COMBATE, TIME_EXERCITO, TIME_ZUMBI } from './mundo.ts'
-import { G_METRALHADORA, PASSOS_POR_S, T_CIVIL, T_ZUMBI, Z_CACANDO } from './constantes.ts'
+import { E_HOSPITAL, G_METRALHADORA, PASSOS_POR_S, T_CIVIL, T_ZUMBI, Z_CACANDO } from './constantes.ts'
 import { distSetores, rolar } from './guerra.ts'
 import { Influencia, medirInfluencia } from './setores.ts'
 
@@ -33,6 +33,21 @@ describe('comandante da horda', () => {
     s.aplicar({ j: 0, k: 'guarnicao', a: [0, G_METRALHADORA, 6] })
     civis(s, 120, 160, 40) // A: debaixo da torreta
     civis(s, 760, 160, 40) // B: sem ninguem
+    horda(s, 440, 150, 160)
+    m.contarPopulacao()
+    ateEscolher(s)
+    const p = m.cmdHorda!.plano!
+    expect(p).not.toBeNull()
+    expect(m.setores!.cx[p.principal]).toBeGreaterThan(600)
+  })
+
+  it('vai atras do hospital do exercito, mesmo com civis do outro lado', () => {
+    const s = sim(mapa({ predios: [predio(760, 140)] }), [{ time: TIME_EXERCITO, humano: true }], 'horda'), m = s.m
+    m.fase = 0
+    s.aplicar({ j: 0, k: 'especial', a: [0, E_HOSPITAL] })
+    m.fase = FASE_COMBATE
+    expect(m.especiais.length).toBe(1)
+    civis(s, 120, 160, 40) // civis a oeste
     horda(s, 440, 150, 160)
     m.contarPopulacao()
     ateEscolher(s)

@@ -1,23 +1,30 @@
-import { C_PANICO, CAMPO, DT, G_MURO, G_PORTAO, INF, M_BAIACU, M_COMUM, M_CORREDOR, M_ESTALADOR, MUTACOES, T_CIVIL, T_SOLDADO, T_ZUMBI, Z_CACANDO, Z_CERCO, Z_CONVOCADO, Z_EMBOSCADA, Z_ORDEM, Z_VAGANDO } from './constantes.ts'
+import { C_PANICO, CAMPO, DT, G_MURO, G_PORTAO, INF, M_BAIACU, M_COMUM, M_CORREDOR, M_CUSPIDOR, M_ESCALADOR, M_ESTALADOR, M_PUSTULENTO, MUTACOES, T_CIVIL, T_SOLDADO, T_ZUMBI, Z_CACANDO, Z_CERCO, Z_CONVOCADO, Z_EMBOSCADA, Z_ORDEM, Z_VAGANDO } from './constantes.ts'
 import { descer } from './campo.ts'
 import { PASSA_ZUMBI, type Mundo } from './mundo.ts'
 import { entrarPredio } from './predios.ts'
 import { danificarSegmento } from './estruturas.ts'
 import { atrasoNaCelula } from './armadilhas.ts'
-import { acordarDentro } from './moradores.ts'
-import { alvoEm, atratorEm, descerAlvo, descerAtrator, naFonteDoAtrator } from './campos.ts'
+import { acordarDentro, alarmar } from './moradores.ts'
+import { atratorEm, descerAlvo, descerAtrator, naFonteDoAtrator } from './campos.ts'
+import { fatorFrenesi } from './poderes.ts'
+import { cuspir } from './mutantes.ts'
 
 
 /** a horda sem alvo segue o baiacu a ate esta distancia (m) */
 export const SEGUE_BAIACU = 40
 const MAX_BAIACUS = 64
+/** zumbis na partida a partir dos quais o longe decide mais devagar */
+export const MULTIDAO = 60000
 /** rascunho do laco (so vale dentro de uma chamada); a lista que fica e a do mundo */
 const coleta = new Int32Array(MAX_BAIACUS)
 
 /** zumbis na rua */
 export function passoZumbis(m: Mundo): void {
   const e = m.e, g = m.grade
-  for (const z of m.zonas) z.zumbisDentro = 0
+  // zumbis dentro so importa para zona rompida (caida = rompida com zumbi dentro); sem nenhuma, nem le
+  // a zona da celula (uma falta de cache por zumbi no mapa de 6,7 milhoes de celulas)
+  let contaZona = false
+  for (const z of m.zonas) { z.zumbisDentro = 0; if (z.rompida) contaZona = true }
   // baiacus na rua: a horda sem alvo vai atras do tanque. A cada 4 passos cada baiacu marca (na mira,
   // que na rua o zumbi nao usa) os zumbis em volta pelo hash; o zumbi so confere a marca
   // (a lista e do passo anterior: montada no proprio laco, sem varrer as entidades de novo)
@@ -27,30 +34,48 @@ export function passoZumbis(m: Mundo): void {
   // So o laco quente (timer e LOD) fica aqui; a decisao mora em funcoes proprias. Ramo raro que roda
   // pela primeira vez (porta, grito, colonia) faz o V8 jogar fora o codigo otimizado da funcao: com
   // tudo num laco so, o resto das 50 mil entidades rodava lento (picos de 100-500 ms)
+  const tp = e.tipo, cam = e.camada, sub = e.sub, celDe = m.celDe, zona = g.zona, timer = e.timer, estado = e.estado, armDe = m.armDe
+  const cgA = m.cgAlvo, alvoZ = m.alvoZ
+  // cache do valor do campo de alvo por zumbi: zera quando o campo troca ou a grade grossa muda
+  const aCel = m.alvoCel, aVal = m.alvoVal
+  if (cgA) { const chave = cgA.geracao + ':' + m.grossa!.versao; if (chave !== m.alvoChave) { m.alvoChave = chave; aCel.fill(-1) } }
+  const temArm = m.armadilhas.length > 0
+  // horda enorme (mais de 60 mil): quem esta longe de qualquer alvo decide a cada 4 passos, nao 2
+  // (segue a velocidade guardada no meio; de perto nada muda)
+  const multidao = m.nZumbis > MULTIDAO
   for (let i = 0; i < e.hi; i++) {
-    if (e.tipo[i] !== T_ZUMBI || e.camada[i] >= 0) continue
-    if (e.sub[i] === M_BAIACU && nColeta < MAX_BAIACUS) coleta[nColeta++] = i
-    const c = m.celDe[i]
-    const zn = g.zona[c]
-    if (zn > 0) m.zonas[zn - 1].zumbisDentro++
-    if (e.timer[i] > 0) { e.timer[i]--; continue }
-    const st = MUTACOES[e.sub[i]]
-    const vel = m.armDe[c] >= 0 ? st.vel * atrasoNaCelula(m, c) : st.vel
-    if (e.estado[i] === Z_EMBOSCADA) { emboscadaRua(m, i, c, vel); continue }
-    if (e.estado[i] === Z_CONVOCADO && convocado(m, i, c, vel)) continue
-    const a = alvoEm(m, c)
+    if (tp[i] !== T_ZUMBI || cam[i] >= 0) continue
+    const sb = sub[i]
+    if (sb === M_BAIACU && nColeta < MAX_BAIACUS) coleta[nColeta++] = i
+    const c = celDe[i]
+    if (contaZona) { const zn = zona[c]; if (zn > 0) m.zonas[zn - 1].zumbisDentro++ }
+    if (timer[i] > 0) { timer[i]--; continue }
+    const st = MUTACOES[sb]
+    const es = estado[i]
+    if (es === Z_EMBOSCADA) { emboscadaRua(m, i, c, velDe(m, st.vel, c, temArm, armDe, i)); continue }
+    if (es === Z_CONVOCADO && convocado(m, i, c, velDe(m, st.vel, c, temArm, armDe, i))) continue
+    let a: number
+    if (cgA !== null) { if (aCel[i] === c) a = aVal[i]; else { a = cgA.valor(c); aCel[i] = c; aVal[i] = a } }
+    else a = alvoZ[c]
     // estalador nao vaga: sem alvo a vista volta para a colonia (e espera de novo na emboscada)
     if (st === MUTACOES[M_ESTALADOR] && e.estado[i] === Z_CACANDO && e.alvo[i] >= 0 && a > CAMPO.visao) { e.estado[i] = Z_EMBOSCADA; continue }
     // LOD: quem esta longe de tudo so decide de vez em quando e segue a velocidade guardada
     const fase = (i + m.passo)
     if (a > 8) {
       const est = e.estado[i]
-      const cada = a <= CAMPO.visao ? 0 : est === Z_CERCO || est === Z_ORDEM ? 3 : 1
+      // multidao: a meia distancia (mais de 24 m) decide a cada 2 passos; o zumbi leva 2-3 passos por celula
+      const cada = a <= CAMPO.visao ? (multidao && a > 16 ? 1 : 0) : est === Z_CERCO || est === Z_ORDEM || multidao ? 3 : 1
       if ((fase & cada) !== 0) { if (est !== Z_CERCO && (e.vx[i] !== 0 || e.vy[i] !== 0)) m.integrar(i, PASSA_ZUMBI); continue }
     }
-    decidirZumbi(m, i, c, a, st, vel, fase, nb)
+    decidirZumbi(m, i, c, a, st, velDe(m, st.vel, c, temArm, armDe, i), fase, nb)
   }
   m.baiacus.set(coleta.subarray(0, nColeta)); m.nBaiacus = nColeta
+}
+
+/** velocidade na celula: armadilha de atraso so le o mapa se ha armadilha; frenesi do dono acelera */
+function velDe(m: Mundo, v: number, c: number, temArm: boolean, armDe: Int16Array, i: number): number {
+  const w = temArm && armDe[c] >= 0 ? v * atrasoNaCelula(m, c) : v
+  return m.frenesis.length ? w * fatorFrenesi(m, i) : w
 }
 
 /** estalador indo para a porta do predio escolhido; entra para esperar */
@@ -89,6 +114,8 @@ function decidirZumbi(m: Mundo, i: number, c: number, a: number, st: (typeof MUT
   const e = m.e, g = m.grade, W = g.W, H = g.H, rng = m.rng
   const cab = m.hashAlvo.cabeca, prox = m.hashAlvo.prox
   const sub = e.sub[i]
+  // cuspidor: soldado a tiro de cuspe (rua ou posto no teto), para e cospe
+  if (sub === M_CUSPIDOR && cuspir(m, i, c)) return
   // baiacu e o ariete: sem ninguem encostado (12 m) vai direto a muro, barricada e porta trancada
   const ariete = sub === M_BAIACU && a > 8 && m.temAtrator && atratorEm(m, c) !== INF
   if (a <= CAMPO.visao && !ariete) {
@@ -96,7 +123,8 @@ function decidirZumbi(m: Mundo, i: number, c: number, a: number, st: (typeof MUT
     const pd = g.portaDe[c]
     if (pd >= 0 && m.ocCiv[pd] + m.ocSold[pd] + m.moradores[pd] > 0 && a <= 2) {
       // barricada do exercito ou porta trancada pelos moradores: arromba na rua (a vista da tropa)
-      if (m.portaHp[pd] > 0 || m.trancaHp[pd] > 0) { atacarPorta(m, i, pd, st.danoMuro * DT); return }
+      // o escalador entra pela janela: barricada e tranca nao o seguram
+      if (sub !== M_ESCALADOR && (m.portaHp[pd] > 0 || m.trancaHp[pd] > 0)) { atacarPorta(m, i, pd, st.danoMuro * DT); return }
       entrarPredio(m, i, pd)
       // quem ficou em casa agora tem zumbi dentro
       if (m.moradores[pd] > 0) acordarDentro(m, pd)
@@ -128,6 +156,8 @@ function decidirZumbi(m: Mundo, i: number, c: number, a: number, st: (typeof MUT
           m.mordeu(sub)
           if (e.tipo[melhor] === T_CIVIL) m.infectar(melhor, e.dono[i])
           else { const hp = e.hp[melhor] - st.ataque; if (hp <= 0) m.infectar(melhor, e.dono[i]); else e.hp[melhor] = hp; e.timer[i] = 2 }
+          // pustulento estoura na mordida (o estouro vai para a fila)
+          if (sub === M_PUSTULENTO) m.estourarPustulento(i)
           return
         }
         // arrancada: a 8 m do alvo o zumbi da o bote (x1,3)
@@ -177,7 +207,9 @@ function decidirZumbi(m: Mundo, i: number, c: number, a: number, st: (typeof MUT
       const pd = g.portaDe[c]
       // porta com gente: barricada do exercito ou porta trancada pelos moradores, arromba; aberta, entra
       if (pd >= 0 && m.ocCiv[pd] + m.ocSold[pd] + m.moradores[pd] > 0) {
-        if (m.portaHp[pd] > 0 || m.trancaHp[pd] > 0) atacarPorta(m, i, pd, st.danoMuro * DT * 4)
+        // chegou pelo faro numa casa quieta: os moradores ouvem e trancam antes (ou fogem)
+        if (m.moradores[pd] > 0 && !m.alarmado[pd]) alarmar(m, pd)
+        if (sub !== M_ESCALADOR && (m.portaHp[pd] > 0 || m.trancaHp[pd] > 0)) atacarPorta(m, i, pd, st.danoMuro * DT * 4)
         else { entrarPredio(m, i, pd); if (m.moradores[pd] > 0) acordarDentro(m, pd) }
         return
       }

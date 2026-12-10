@@ -276,6 +276,28 @@ function nivelDe(m: Mundo, j: number): number {
 const FRESCO_TROPA_S = 10
 
 let alvos = new Int32Array(256)
+/**
+ * alvos do predio agrupados por nivel (contagem estavel): o zumbi procura do proprio nivel para fora e
+ * para quando o nivel seguinte ja custa mais que o melhor achado (dn^2 * 400). Mesmo minimo da varredura
+ * inteira, sem o O(zumbis x alvos) do predio cheio (era um terco do passo com 200 mil zumbis).
+ */
+let alvosNiv = new Int32Array(256)
+let inicioNiv = new Int32Array(64)
+let nivMax = -1
+function agruparPorNivel(m: Mundo, n: number): void {
+  const e = m.e
+  let mx = 0
+  for (let q = 0; q < n; q++) { const v = nivelDe(m, alvos[q]); if (v > mx) mx = v }
+  nivMax = mx
+  if (inicioNiv.length < mx + 2) inicioNiv = new Int32Array(mx + 2)
+  if (alvosNiv.length < n) alvosNiv = new Int32Array(alvos.length)
+  inicioNiv.fill(0, 0, mx + 2)
+  for (let q = 0; q < n; q++) inicioNiv[nivelDe(m, alvos[q]) + 1]++
+  for (let v = 1; v <= mx + 1; v++) inicioNiv[v] += inicioNiv[v - 1]
+  const pos = inicioNiv.slice(0, mx + 1)
+  for (let q = 0; q < n; q++) { const j = alvos[q]; alvosNiv[pos[nivelDe(m, j)]++] = j }
+  void e
+}
 
 /** todos os interiores com gente: civis se escondem, soldados sobem, zumbis caçam */
 export function passoInteriores(m: Mundo): void {
@@ -301,6 +323,7 @@ export function passoInteriores(m: Mundo): void {
     const resgateVindo = m.aeronaves.length > 0 && m.aeronaves.some((av) => av.tipo === 'resgate' && av.predio === b && av.fase <= 1)
     let nAlvos = 0
     if (temZumbi) for (let k = a; k < z; k++) { const j = itens[k]; const t = e.tipo[j]; if (t === T_CIVIL || t === T_SOLDADO) alvos[nAlvos++] = j }
+    if (nAlvos > 0) agruparPorNivel(m, nAlvos)
 
     for (let k = a; k < z; k++) {
       // corpo por tipo em funcao propria: ramo raro que roda pela primeira vez desotimiza so ela, nao o laco
@@ -390,13 +413,24 @@ function zumbiDentro(m: Mundo, it: Interior, b: number, i: number, nAlvos: numbe
   const mi = e.mira[i]
   const valido = mi >= 0 && e.camada[mi] === b && (e.tipo[mi] === T_CIVIL || e.tipo[mi] === T_SOLDADO)
   if (valido && ((i + m.passo) & 3) !== 0) melhor = mi
-  else for (let q = 0; q < nAlvos; q++) {
-    const j = alvos[q], tj = e.tipo[j]
-    if (tj !== T_CIVIL && tj !== T_SOLDADO) continue
-    const dn = nivelDe(m, j) - nz
-    const dx = e.x[j] - e.x[i], dy = e.y[j] - e.y[i]
-    const d = dx * dx + dy * dy + dn * dn * 400
-    if (d < dm) { dm = d; melhor = j }
+  else if (nAlvos > 0) {
+    const xi = e.x[i], yi = e.y[i]
+    for (let k = 0; k * k * 400 < dm; k++) {
+      const lo = nz - k, hi = nz + k
+      if (lo < 0 && hi > nivMax) break
+      for (let lado = 0; lado < (k === 0 ? 1 : 2); lado++) {
+        const v = lado === 0 ? lo : hi
+        if (v < 0 || v > nivMax) continue
+        const pen = k * k * 400
+        for (let q = inicioNiv[v], qf = inicioNiv[v + 1]; q < qf; q++) {
+          const j = alvosNiv[q], tj = e.tipo[j]
+          if (tj !== T_CIVIL && tj !== T_SOLDADO) continue
+          const dx = e.x[j] - xi, dy = e.y[j] - yi
+          const d = dx * dx + dy * dy + pen
+          if (d < dm) { dm = d; melhor = j }
+        }
+      }
+    }
   }
   e.mira[i] = melhor
   if (melhor < 0) {

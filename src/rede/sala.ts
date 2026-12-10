@@ -8,7 +8,7 @@ import type { Lote } from './driver.ts'
  * Nenhum dado do usuario sai: so o codigo aleatorio da sala.
  */
 export interface MembroSala { id: number; time: number; nome: string }
-export interface ConfigSala { mapa: string; populacao: number; semente: number }
+export interface ConfigSala { mapa: string; populacao: number; semente: number; /** nivel 1..5 (decide SP e duracao); ausente nos atalhos de teste */ nivel?: number }
 
 export type MsgRede =
   | { t: 'oi'; nome: string; time: number }

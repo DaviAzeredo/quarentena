@@ -3,9 +3,9 @@ import { Grade } from './nucleo/grade.ts'
 import type { MapaCompacto } from './nucleo/mapa.ts'
 import type { ConfigPartida } from './nucleo/mundo.ts'
 import type { EstruturasSnapshot, Hud } from './nucleo/sim.ts'
-import { CEL, DRONE, HP, LANTERNA, OCULTO_EXERCITO } from './nucleo/constantes.ts'
+import { CEL, DRONE, HP, LANTERNA, PE_DIREITO } from './nucleo/constantes.ts'
 import type { DoWorker, ParaWorker, Quadro } from './protocolo.ts'
-import { Cena, NEVOA_COR } from './render/cena.ts'
+import { Cena, NEVOA_COR, NOITE_CEU, NOITE_CHAO } from './render/cena.ts'
 import { criarChao } from './render/chao.ts'
 import { Predios } from './render/predios.ts'
 import { Contexto } from './render/contexto.ts'
@@ -13,6 +13,7 @@ import { Postos } from './render/postos.ts'
 import { CORES_DONO, Pontos } from './render/pontos.ts'
 import { Estruturas } from './render/estruturas.ts'
 import { Efeitos } from './render/efeitos.ts'
+import { MapaLuz } from './render/mapaLuz.ts'
 import { ligarGestos } from './entrada/gestos.ts'
 import type { Lote } from './rede/driver.ts'
 
@@ -32,13 +33,9 @@ export class Jogo {
   private corNoite = new THREE.Color()
   /** luzes da noite: [x, y, raio, ...] (lanternas da tropa, holofotes, sinalizadores, drones) */
   private luzesLista: number[] = []
-  /** poca de luz das lanternas e drones no chao (holofote e sinalizador ficam nas Estruturas) */
-  private pocas = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { uForca: { value: 0 } },
-    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position,1.0); }`,
-    fragmentShader: `varying vec2 vUv; uniform float uForca; void main(){ float r = length(vUv - 0.5) * 2.0; float a = (1.0 - smoothstep(0.4, 1.0, r)) * uForca; gl_FragColor = vec4(vec3(1.0, 0.92, 0.75) * a, a); }`,
-  }), 96)
+  /** mapa de luz da noite (lanterna de cada soldado, holofote, sinalizador, drone) e a poca no chao */
+  private mapaLuz: MapaLuz
+  private luzSuja = true
   readonly pontos = new Pontos()
   readonly estruturas: Estruturas
   readonly efeitos = new Efeitos()
@@ -58,6 +55,8 @@ export class Jogo {
   aoErro: (m: string) => void = () => {}
   /** chamados pela UI */
   toque: (x: number, y: number) => void = () => {}
+  /** ponto de tela do toque em andamento (so durante toque/longo): acha o predio pelo teto */
+  toquePx: [number, number] | null = null
   longo: (x: number, y: number) => void = () => {}
   desenhaInicio: ((x: number, y: number) => boolean) | null = null
   desenhaMove: (x: number, y: number) => void = () => {}
@@ -84,10 +83,8 @@ export class Jogo {
     this.cena.scene.add(this.estruturas.raiz, this.pontos.obj, this.pontos.brilho, this.efeitos.raiz, this.previa)
     this.postos = new Postos(this.grade)
     this.cena.scene.add(this.postos.raiz)
-    this.pocas.frustumCulled = false
-    this.pocas.renderOrder = 4
-    this.pocas.count = 0
-    this.cena.scene.add(this.pocas)
+    this.mapaLuz = new MapaLuz(mapa.largura, mapa.altura)
+    this.cena.scene.add(this.mapaLuz.poca)
 
     this.worker = new Worker(new URL('./worker/simWorker.ts', import.meta.url), { type: 'module' })
     this.worker.onmessage = (ev: MessageEvent<DoWorker>) => this.mensagem(ev.data)
@@ -109,8 +106,8 @@ export class Jogo {
         if (antes && depois) { this.cena.alvoX += antes[0] - depois[0]; this.cena.alvoY += antes[1] - depois[1] }
       },
       inclinar: (d) => { this.cena.inclinacao += d * 0.006 },
-      toque: (px, py) => { const p = this.cena.telaParaMundo(px, py); if (p) this.toque(p[0], p[1]) },
-      longo: (px, py) => { const p = this.cena.telaParaMundo(px, py); if (p) this.longo(p[0], p[1]) },
+      toque: (px, py) => { const p = this.cena.telaParaMundo(px, py); if (p) { this.toquePx = [px, py]; try { this.toque(p[0], p[1]) } finally { this.toquePx = null } } },
+      longo: (px, py) => { const p = this.cena.telaParaMundo(px, py); if (p) { this.toquePx = [px, py]; try { this.longo(p[0], p[1]) } finally { this.toquePx = null } } },
       desenhaInicio: (px, py) => { const p = this.cena.telaParaMundo(px, py); return !!(p && this.desenhaInicio && this.desenhaInicio(p[0], p[1])) },
       desenhaMove: (px, py) => { const p = this.cena.telaParaMundo(px, py); if (p) this.desenhaMove(p[0], p[1]) },
       desenhaFim: (px, py) => { const p = this.cena.telaParaMundo(px, py); if (p) this.desenhaFim(p[0], p[1]) },
@@ -119,7 +116,7 @@ export class Jogo {
     let tAnt = performance.now(), nf = 0, tf = tAnt
     // camera parada ha 250 ms = parou de mexer (sem depender do gesto: zoom de roda, centralizar...)
     const camAnt = new THREE.Vector3(), olho = new THREE.Vector3()
-    let tMexeu = 0, nivelAnt = -1
+    let tMexeu = 0, nivelAnt = -1, trabalho = 0
     const q = this.cena.qualidade
     const laco = () => {
       if (!this.rodando) return
@@ -129,7 +126,7 @@ export class Jogo {
       tAnt = agora
       nf++
       if (agora - tf > 1000) { this.fps = (nf * 1000) / (agora - tf); nf = 0; tf = agora }
-      q.registrar(dtMs)
+      q.registrar(dtMs, trabalho)
       this.cena.atualizarCamera()
       olho.copy(this.cena.camera.position)
       const mexeu = olho.distanceToSquared(camAnt) > 0.01 || this.cena.camera.quaternion.w !== this.quatAnt
@@ -151,8 +148,11 @@ export class Jogo {
       this.postos.animar(dt)
       this.estruturas.pulsar(agora / 1000)
       this.aplicarLuz(dt)
-      this.pontos.luzes(1 - this.luz, this.meuTime === 1, this.luzesLista)
+      // mapa de luz: so a noite e so quando chega quadro novo (10 por s)
+      if (this.luz < 0.99 && this.luzSuja) { this.mapaLuz.desenhar(this.cena.renderer, this.luzesLista); this.luzSuja = false }
+      this.pontos.luzes(1 - this.luz, this.meuTime === 1, this.mapaLuz.alvo.texture, this.mapaLuz.inv)
       this.cena.desenhar()
+      trabalho = performance.now() - agora
     }
     this.cena.renderer.setAnimationLoop(laco)
   }
@@ -168,37 +168,36 @@ export class Jogo {
     const l = this.luz, n = 1 - l
     this.predios.noite(n)
     this.contexto.noite(n)
-    ;(this.pocas.material as THREE.ShaderMaterial).uniforms.uForca.value = 0.55 * n
-    this.pocas.visible = n > 0.02
+    this.mapaLuz.forcaPoca(0.55 * n)
     this.estruturas.noite(l)
     const k = 1 - 0.72 * n
     // em sRGB: em linear 0,38 ainda e ~65% de brilho e a areia ficava clara a noite
     ;(this.chao.material as THREE.MeshBasicMaterial).color.setRGB(k * 0.8 + 0.2 * k * k, k, Math.min(1, k * (1 + 0.25 * n)), THREE.SRGBColorSpace)
     const fog = this.cena.scene.fog as THREE.FogExp2
-    fog.color.setHex(NEVOA_COR).lerp(this.corNoite.setHex(0x0b1220), n)
+    fog.color.setHex(NEVOA_COR).lerp(this.corNoite.setHex(NOITE_CHAO), n)
+    // ambiente noturno frio: hemisferio vai a ardosia (#1e293b) sobre o chao quase preto (#0b111a)
+    // e o sol some; vale para tudo que e Lambert (postos, muros, escombro, navios)
+    const c = this.cena
+    c.hemi.color.setHex(0xc9dcf2).lerp(this.corNoite.setHex(NOITE_CEU), n)
+    c.hemi.groundColor.setHex(0x2a2620).lerp(this.corNoite.setHex(NOITE_CHAO), n)
+    c.hemi.intensity = 1.25 * (1 - 0.35 * n)
+    c.sol.intensity = 1.9 * (1 - 0.9 * n)
     this.cena.renderer.setClearColor(fog.color)
     this.cena.scene.background = l > 0.98 ? this.ceu : fog.color
   }
   private luzOk = false
 
-  /** lanterna de cada tropa, holofotes e sinalizadores, drones: o mesmo que o nucleo conta como luz */
-  private juntarLuzes(h: Hud, aero: number[]): void {
+  /**
+   * Luzes da noite, como o nucleo conta: a lanterna de CADA soldado (o esquadrao se espalha; a luz
+   * vai com ele, nao com o centro), holofotes e sinalizadores, drones. [x, y, raio, poca, ...]
+   */
+  private juntarLuzes(pos: Int16Array, cor: Uint8Array, n: number, aero: number[]): void {
     const l = this.luzesLista
     l.length = 0
-    for (const lz of this.snapshot?.luzes ?? []) l.push(lz.x, lz.y, lz.r)
-    const mt = new THREE.Matrix4()
-    let n = 0
-    for (let k = 0; k < aero.length; k += 6) if (aero[k] === 3) {
-      l.push(aero[k + 1], aero[k + 2], DRONE.raio)
-      if (n < 96) this.pocas.setMatrixAt(n++, mt.makeScale(DRONE.raio, 1, DRONE.raio).setPosition(aero[k + 1], 0.45, -aero[k + 2]))
-    }
-    for (const u of h.unidades) {
-      if (!u.soldados) continue
-      l.push(u.x, u.y, LANTERNA)
-      if (n < 96) this.pocas.setMatrixAt(n++, mt.makeScale(LANTERNA, 1, LANTERNA).setPosition(u.x, 0.45, -u.y))
-    }
-    this.pocas.count = n
-    this.pocas.instanceMatrix.needsUpdate = true
+    for (const lz of this.snapshot?.luzes ?? []) l.push(lz.x, lz.y, lz.r, 0)
+    for (let k = 0; k < aero.length; k += 6) if (aero[k] === 3) l.push(aero[k + 1], aero[k + 2], DRONE.raio, 1)
+    for (let i = 0; i < n; i++) { const k = cor[i]; if (k >= 16 && k < 36) l.push(pos[i * 3] * 0.25, pos[i * 3 + 1] * 0.25, LANTERNA, 1) }
+    this.luzSuja = true
   }
 
   /** camadas de leitura: altura dos predios (mapa de calor) e icones de classe */
@@ -220,9 +219,9 @@ export class Jogo {
     // exercito nao ve os focos escondidos; zumbis aparecem para todos durante o combate
     // estalador escondido (12): o exercito nao ve; a horda ve apagado (13)
     // zumbi dentro de predio num andar sem soldado nem drone (bit OCULTO_EXERCITO): o exercito nao ve
-    this.pontos.quadro(d.n, d.pos, d.cor, meu === 0
-      ? (k) => (k & OCULTO_EXERCITO || k === 12 ? 0 : k)
-      : (k) => { k &= ~OCULTO_EXERCITO; return k === 12 ? 13 : k })
+    this.juntarLuzes(d.pos, d.cor, d.n, d.aeronaves)
+    if (d.origem) this.pontos.reordenar(d.origem)
+    this.pontos.quadro(d.n, d.pos, d.cor, meu === 0 ? 0 : 1)
     // ja copiado: devolve os buffers ao worker
     this.worker.postMessage({ tipo: 'devolve', pos: d.pos, cor: d.cor }, [d.pos.buffer, d.cor.buffer])
     this.postos.origemDosTiros(d.eventos)
@@ -230,16 +229,30 @@ export class Jogo {
     this.efeitos.naves(d.aeronaves)
     this.hud = d.hud
     this.luzAlvo = d.hud.luz
-    this.juntarLuzes(d.hud, d.aeronaves)
     this.postos.atualizar(d.hud.unidades)
     try {
-      if (d.estruturas) { this.snapshot = d.estruturas; this.estruturas.visaoTime = meu; this.estruturas.atualizar(d.estruturas) }
+      if (d.estruturas) { this.snapshot = d.estruturas; this.estruturas.visaoTime = meu; this.estruturas.atualizar(d.estruturas); this.predios.desabados(d.estruturas.desabados) }
       this.estruturas.hp(d.hud.segHp)
       this.estruturas.portas(d.hud.portas, HP.barricadaPorta)
     } finally {
       // erro de desenho nunca pode travar o relogio do lockstep
       this.aoQuadro(d)
     }
+  }
+
+  /**
+   * Predio sob o ponto da tela, acertando o teto (camera inclinada: o chao atras da fachada nao vale).
+   * Marcha o raio de cima para baixo e fica com o primeiro predio cujo teto esta acima da altura testada.
+   */
+  predioNaTela(px: number, py: number): number {
+    for (let h = 120; h >= 0; h -= 3) {
+      const w = this.cena.telaParaMundo(px, py, h)
+      if (!w) continue
+      const c = this.grade.cel(w[0], w[1]), p = this.grade.predio[c]
+      if (p >= 0 && this.grade.predios[p].andares * PE_DIREITO + 1 >= h) return p
+    }
+    const w = this.cena.telaParaMundo(px, py)
+    return w ? this.predioEm(w[0], w[1]) : -1
   }
 
   /** predio sob o ponto do mundo (ou -1) */
@@ -266,7 +279,7 @@ export class Jogo {
     while (this.aneisEsq.length < n) {
       const pts: THREE.Vector3[] = []
       for (let k = 0; k < 32; k++) { const a = (k / 32) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a), 0, Math.sin(a))) }
-      const anel = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x4aa3ff }))
+      const anel = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: CORES_DONO[0] }))
       this.aneisEsq.push(anel); this.grupoEsq.add(anel)
     }
     for (let k = 0; k < this.aneisEsq.length; k++) {
@@ -276,8 +289,40 @@ export class Jogo {
       a.visible = true
       a.position.set(x, z + 0.6, -y)
       a.scale.setScalar(id === sel ? 9 : 6)
-      ;(a.material as THREE.LineBasicMaterial).color.set(id === sel ? 0xffffff : CORES_DONO[dono] ?? 0x4aa3ff)
+      ;(a.material as THREE.LineBasicMaterial).color.set(id === sel ? 0xffffff : CORES_DONO[dono] ?? CORES_DONO[0])
     }
+  }
+
+  private aneis: THREE.LineLoop[] = []
+  private grupoAneis = new THREE.Group()
+  /**
+   * Aneis de alcance no chao: [x, y, alcance, alcanceMin, dono, selecionado, ...]. Um anel externo
+   * por unidade e o interno (zona cega do morteiro) quando ha. Pool de LineLoops de raio 1.
+   */
+  aneisAlcance(l: number[]): void {
+    if (!this.grupoAneis.parent) this.cena.scene.add(this.grupoAneis)
+    let k = 0
+    const usar = (x: number, y: number, r: number, cor: number, opac: number) => {
+      if (k >= this.aneis.length) {
+        const pts: THREE.Vector3[] = []
+        for (let q = 0; q < 96; q++) { const a = (q / 96) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a), 0, Math.sin(a))) }
+        const a = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ transparent: true, depthTest: false }))
+        a.renderOrder = 6
+        this.aneis.push(a); this.grupoAneis.add(a)
+      }
+      const a = this.aneis[k++]
+      a.visible = true
+      a.position.set(x, 1.0, -y)
+      a.scale.setScalar(r)
+      const m = a.material as THREE.LineBasicMaterial
+      m.color.set(cor); m.opacity = opac
+    }
+    for (let q = 0; q < l.length; q += 6) {
+      const sel = l[q + 5] === 1, cor = sel ? 0xffffff : CORES_DONO[l[q + 4]] ?? CORES_DONO[0]
+      usar(l[q], l[q + 1], l[q + 2], cor, sel ? 0.95 : 0.55)
+      if (l[q + 3] > 0) usar(l[q], l[q + 1], l[q + 3], 0xff6a4a, sel ? 0.9 : 0.45)
+    }
+    for (; k < this.aneis.length; k++) this.aneis[k].visible = false
   }
 
   /** previa de desenho (zona, corredor, bombardeio) */
@@ -294,6 +339,14 @@ export class Jogo {
       m.position.copy(p)
       this.previa.add(m)
     }
+  }
+  /** contorno de um poligono [x, y, ...] na altura z (o predio sob o dedo no arraste) */
+  mostrarContorno(pts: ArrayLike<number>, z: number, cor: number): void {
+    const v: THREE.Vector3[] = []
+    for (let k = 0; k + 1 < pts.length; k += 2) v.push(new THREE.Vector3(pts[k], z + 0.4, -pts[k + 1]))
+    const l = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({ color: cor, depthTest: false }))
+    l.renderOrder = 7
+    this.previa.add(l)
   }
   mostrarAnel(x: number, y: number, r: number, cor: number): void {
     const pts: THREE.Vector3[] = []

@@ -40,10 +40,12 @@ function quadro(assinatura: number, assinaturaTick = -1): void {
   let pos = livresPos.pop(), cor = livresCor.pop()
   if (!pos || !cor || pos.length < n * 3) { pos = new Int16Array(Math.max(1024, Math.ceil(n * 1.1)) * 3); cor = new Uint8Array(pos.length / 3) }
   sim.escreverPosicoes(pos, cor)
+  const origem = sim.m.origem ?? undefined
+  sim.m.origem = null
   const eventos = Float32Array.from(sim.m.eventos)
   sim.m.eventos.length = 0
   enviar({
     tipo: 'quadro', tick: sim.m.tick, n, pos, cor, eventos, hud: sim.hud(), estruturas: sim.estruturas(),
-    aeronaves: sim.aeronaves(), assinatura, assinaturaTick, msPasso: msMedia,
-  }, [pos.buffer, cor.buffer, eventos.buffer])
+    aeronaves: sim.aeronaves(), assinatura, assinaturaTick, msPasso: msMedia, origem,
+  }, origem ? [pos.buffer, cor.buffer, eventos.buffer, origem.buffer] : [pos.buffer, cor.buffer, eventos.buffer])
 }

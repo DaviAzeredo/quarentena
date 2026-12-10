@@ -1,5 +1,6 @@
-import { BIOMASSA, DT, C_SALVO, DRONE, G_LIVRE, INF, LIMITE, M_BAIACU, M_CORREDOR, M_ESTALADOR, MUTACOES, PASSOS_POR_S, RAIO_DESCOBRE_SOLDADO, RECARGA, T_CIVIL, T_SOLDADO, T_ZUMBI, Z_CACANDO, Z_CONVOCADO, Z_EMBOSCADA } from './constantes.ts'
+import { N_MUTACOES, BIOMASSA, DT, C_SALVO, DRONE, G_LIVRE, INF, LIMITE, M_BAIACU, M_CORREDOR, M_ESTALADOR, MUTACOES, PASSOS_POR_S, RAIO_DESCOBRE_SOLDADO, RECARGA, T_CIVIL, T_SOLDADO, T_ZUMBI, Z_CACANDO, Z_CONVOCADO, Z_EMBOSCADA } from './constantes.ts'
 import { entrarPredio, sairPredio } from './predios.ts'
+import { ARV_H, H_CARAPACA, H_CONTAGIO, H_INSTINTO, H_METABOLISMO, H_SIMBIOSE, temNoH } from './arvore.ts'
 import { FASE_PREP, PASSA_ZUMBI, TIME_ZUMBI, type Mundo } from './mundo.ts'
 
 function zumbi(m: Mundo, j: number): boolean {
@@ -15,7 +16,7 @@ function gastar(m: Mundo, j: number, v: number): boolean {
 function recarga(m: Mundo, j: number, k: string, s: number): boolean {
   const jog = m.jogadores[j], livre = jog.recargas[k] ?? 0
   if (m.passo < livre) { m.msg(j, 'Recarregando: ' + Math.ceil((livre - m.passo) / 10) + ' s'); return false }
-  jog.recargas[k] = m.passo + m.emPassos(s)
+  jog.recargas[k] = m.passo + m.emPassos(s * (temNoH(m, j, H_INSTINTO) ? ARV_H.instinto : 1))
   return true
 }
 
@@ -37,12 +38,7 @@ export function soltarFocos(m: Mundo): void {
   const humanos = m.focos.some((f) => f.dono >= 0)
   const primeiroZumbi = m.jogadores.findIndex((jj) => jj.time === TIME_ZUMBI)
   const lista = humanos ? m.focos.filter((f) => f.dono >= 0) : m.focos.map((f) => ({ ...f, dono: primeiroZumbi }))
-  const g = m.grade, n = m.cfg.zumbisPorFoco ?? 8
-  for (const f of lista) {
-    const c = m.celulaLivrePerto(f.x, f.y, (cc) => g.tipo[cc] === G_LIVRE && g.zona[cc] === 0, 60)
-    if (c < 0) continue
-    for (let k = 0; k < n; k++) m.criarZumbi(g.centroX(c) + m.rng.entre(-3, 3), g.centroY(c) + m.rng.entre(-3, 3), f.dono)
-  }
+  for (const f of lista) brotarNoFoco(m, f.x, f.y, f.dono)
   if (!humanos) {
     // a horda da IA tambem arma emboscadas: estaladores escondidos perto dos focos
     let k = 0
@@ -55,6 +51,25 @@ export function soltarFocos(m: Mundo): void {
   m.focos = lista.map((f) => ({ ...f, oculto: false }))
   m.zumbisIniciados = true
   m.versaoEstruturas++
+}
+
+/** os zumbis de um foco (na rua livre mais perto, nunca em zona) */
+function brotarNoFoco(m: Mundo, x: number, y: number, dono: number): number {
+  const g = m.grade, n = m.cfg.zumbisPorFoco ?? 8
+  const c = m.celulaLivrePerto(x, y, (cc) => g.tipo[cc] === G_LIVRE && g.zona[cc] === 0, 60)
+  if (c < 0) return 0
+  for (let k = 0; k < n; k++) m.criarZumbi(g.centroX(c) + m.rng.entre(-3, 3), g.centroY(c) + m.rng.entre(-3, 3), dono)
+  return n
+}
+
+/** tutorial da horda: horda zerada renasce nos focos (a partida nao acaba no meio da aula) */
+export function renascerNosFocos(m: Mundo): number {
+  let n = 0
+  for (const f of m.focos) n += brotarNoFoco(m, f.x, f.y, f.dono)
+  if (!n) return 0
+  m.contarPopulacao()
+  for (const jog of m.jogadores) if (jog.time === TIME_ZUMBI) m.msg(jog.id, 'Tutorial: a horda caiu e renasceu nos focos')
+  return n
 }
 
 export function marcaDeHorda(m: Mundo, j: number, x: number, y: number): boolean {
@@ -83,6 +98,9 @@ export function grito(m: Mundo, j: number, x: number, y: number): boolean {
   return true
 }
 
+/** biomassa da mutacao (Metabolismo: 30% mais barata) */
+export function custoMutacao(m: Mundo, j: number, tipo: number): number { return Math.round(MUTACOES[tipo].custo * (temNoH(m, j, H_METABOLISMO) ? ARV_H.metabolismo : 1)) }
+
 export function mutar(m: Mundo, j: number, x: number, y: number, tipo: number): boolean {
   if (!zumbi(m, j)) return false
   const st = MUTACOES[tipo]
@@ -100,8 +118,9 @@ export function mutar(m: Mundo, j: number, x: number, y: number, tipo: number): 
     predio = predioParaEmboscada(m, e.x[melhor], e.y[melhor], 120)
     if (predio < 0) { m.msg(j, 'Estalador precisa de um predio com porta a 120 m'); return false }
   }
-  if (!gastar(m, j, st.custo)) return false
-  e.sub[melhor] = tipo; e.hp[melhor] = st.hp
+  if (!gastar(m, j, custoMutacao(m, j, tipo))) return false
+  e.sub[melhor] = tipo; e.hp[melhor] = st.hp * (temNoH(m, j, H_CARAPACA) ? ARV_H.carapaca : 1)
+  m.jogadores[j].mutacoes++
   if (m.mem) m.mem.foco(e.x[melhor], e.y[melhor])
   if (tipo === M_ESTALADOR) { e.estado[melhor] = Z_EMBOSCADA; e.alvo[melhor] = predio; e.folego[melhor] = 0 }
   return true
@@ -123,8 +142,9 @@ export function novoFoco(m: Mundo, j: number, x: number, y: number): boolean {
     if (d < dm) { dm = d; melhor = i }
   }
   if (melhor < 0) { m.msg(j, 'Nenhum civil exposto a 25 m'); return false }
-  if (!gastar(m, j, BIOMASSA.novoFoco)) return false
-  if (!recarga(m, j, 'novoFoco', RECARGA.novoFoco)) { m.jogadores[j].biomassa += BIOMASSA.novoFoco; return false }
+  const ct = temNoH(m, j, H_CONTAGIO) ? ARV_H.contagio : 1, custo = Math.round(BIOMASSA.novoFoco * ct)
+  if (!gastar(m, j, custo)) return false
+  if (!recarga(m, j, 'novoFoco', RECARGA.novoFoco * ct)) { m.jogadores[j].biomassa += custo; return false }
   if (m.mem) m.mem.foco(e.x[melhor], e.y[melhor])
   m.infectar(melhor, j)
   return true
@@ -146,7 +166,7 @@ function evolucaoNatural(m: Mundo): void {
   if (m.jogadores.some((j) => j.time === TIME_ZUMBI && j.humano)) return
   const t = (m.passo - m.passoSurto) / PASSOS_POR_S
   if (t < EVOLUCAO[0].aPartirS) return
-  const e = m.e, cont = [0, 0, 0, 0]
+  const e = m.e, cont = new Array<number>(N_MUTACOES).fill(0)
   // colonias: predio -> estaladores dela (e quantos estao dentro agora)
   const colonia = new Map<number, number>(), dentro = new Map<number, number>()
   let comuns = 0
@@ -159,7 +179,7 @@ function evolucaoNatural(m: Mundo): void {
       if (e.camada[i] === e.alvo[i]) dentro.set(e.alvo[i], (dentro.get(e.alvo[i]) ?? 0) + 1)
     }
   }
-  const total = cont[0] + cont[1] + cont[2] + cont[3]
+  const total = cont.reduce((a, b) => a + b, 0)
   for (const ev of EVOLUCAO) {
     if (t < ev.aPartirS) continue
     // horda que aprende: a cota segue a eficacia do tipo nesta fase do dia (x0,5 a x2)
@@ -208,7 +228,7 @@ function evolucaoNatural(m: Mundo): void {
 
 export function passoHorda(m: Mundo): void {
   if (m.passo % 10 === 7) evolucaoNatural(m)
-  if (m.passo % 5 === 0) for (const jog of m.jogadores) if (jog.time === TIME_ZUMBI) jog.biomassa += BIOMASSA.porSegundo * 5 * DT
+  if (m.passo % 5 === 0) for (const jog of m.jogadores) if (jog.time === TIME_ZUMBI) jog.biomassa += BIOMASSA.porSegundo * 5 * DT * (temNoH(m, jog.id, H_SIMBIOSE) ? ARV_H.simbiose : 1)
   if (m.marcas.length && m.marcas.some((mk) => mk.ate <= m.passo)) { m.marcas = m.marcas.filter((mk) => mk.ate > m.passo); m.versaoEstruturas++ }
   if (m.gritos.length) m.gritos = m.gritos.filter((gg) => gg.ate > m.passo)
 }
@@ -254,6 +274,8 @@ export function revelarEmboscadas(m: Mundo): void {
       const dx = e.x[i] - olhos[k], dy = e.y[i] - olhos[k + 1]
       if (dx * dx + dy * dy <= olhos[k + 2]) {
         e.folego[i] = 1
+        // estalador achado dentro da colonia do jogador: a colonia aparece para o exercito
+        if (e.camada[i] >= 0) for (const c of m.coloniasH) if (c.predio === e.camada[i] && !c.vista) { c.vista = true; m.versaoEstruturas++ }
         for (const jog of m.jogadores) if (jog.time === 0) m.msg(jog.id, e.camada[i] >= 0 ? 'Emboscada descoberta! Estalador no predio ' + e.camada[i] : 'Estalador descoberto na rua, a caminho da colonia')
         if (m.eventos.length < 6000) m.eventos.push(6, e.x[i], e.y[i], e.z[i])
         break

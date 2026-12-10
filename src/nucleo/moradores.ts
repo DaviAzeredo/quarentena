@@ -2,6 +2,7 @@ import { C_ABRIGADO, C_PANICO, CAMPO, CEL, T_CIVIL, T_SOLDADO } from './constant
 import type { Mundo } from './mundo.ts'
 import { interiorDe, posicionarNoNivel } from './predios.ts'
 import { perigoEm } from './campos.ts'
+import { mistura } from './rng.ts'
 
 /*
  * MORADORES: a maior parte da cidade comeca em casa, como na vida real.
@@ -25,6 +26,13 @@ const POR_VEZ = 4
 /** raio (celulas) em volta do soldado que faz o predio evacuar */
 const RAIO_EVACUA = 8
 
+/**
+ * Comida em casa (s): 25 min mais 4 min por andar mais ate 40 min sorteados por predio. Acabou, os
+ * moradores saem em levas atras da zona segura (fora dela). Sem isso a horda nunca chegava a 100%:
+ * quem ficava trancado em casa esperava a partida acabar.
+ */
+export const ESTOQUE = { base: 25 * 60, porAndar: 4 * 60, sorteio: 40 * 60 }
+
 /** distribui `n` moradores pelos predios com porta, proporcional a area x andares (deterministico) */
 export function povoarPredios(m: Mundo, n: number): void {
   const ps = m.grade.predios
@@ -37,6 +45,7 @@ export function povoarPredios(m: Mundo, n: number): void {
   // o resto, sorteado pelo peso
   const comPorta = ps.filter((p) => p.portas.length)
   for (let r = dados; r < n && comPorta.length; r++) m.moradores[comPorta[m.rng.i(comPorta.length)].id]++
+  for (const p of ps) m.estoqueAte[p.id] = m.emPassos(ESTOQUE.base + ESTOQUE.porAndar * p.andares + (mistura(p.id * 7919 + 13) % ESTOQUE.sorteio))
 }
 
 export function totalMoradores(m: Mundo): number {
@@ -65,8 +74,21 @@ export function acordarDentro(m: Mundo, b: number): void {
     const nivel = it.F > 0 ? k % it.F : 0 // espalhados pelos andares (o teto fica para a fuga)
     posicionarNoNivel(m, i, b, nivel, k)
     e.estado[i] = C_ABRIGADO; e.alvo[i] = nivel; e.folego[i] = 255
+    m.ocCiv[b]++
   }
-  m.contarOcupacao()
+  // so a contagem do predio; a lista por predio (ocItens) pega os novos no proximo passo. A recontagem
+  // inteira (200 mil entidades) a cada predio acordado era 20% do passo com a horda grande.
+}
+
+/** zumbi perto da porta: metade foge (sorteado uma vez), quem fica tranca a porta */
+export function alarmar(m: Mundo, b: number): void {
+  if (m.alarmado[b]) return
+  m.alarmado[b] = 1
+  let f = 0
+  for (let k = 0; k < m.moradores[b]; k++) if (m.rng.f() < 0.5) f++
+  m.fugindo[b] = f
+  // quem fica tranca a porta: a horda tem que arrombar na rua, onde a tropa ve
+  if (m.moradores[b] > f) m.trancaHp[b] = TRANCA_HP
 }
 
 /** um morador sai pela porta para a rua */
@@ -100,14 +122,7 @@ export function passoMoradores(m: Mundo): void {
     const p = ps[b]
     let perigo = false
     for (const c of p.portas) if (perigoEm(m, c) <= CAMPO.panico) { perigo = true; break }
-    if (perigo && m.fugindo[b] === 0 && !m.alarmado[b]) {
-      m.alarmado[b] = 1
-      let f = 0
-      for (let k = 0; k < m.moradores[b]; k++) if (m.rng.f() < 0.5) f++
-      m.fugindo[b] = f
-      // quem fica tranca a porta: a horda tem que arrombar na rua, onde a tropa ve
-      if (m.moradores[b] > f) m.trancaHp[b] = TRANCA_HP
-    }
+    if (perigo && m.fugindo[b] === 0 && !m.alarmado[b]) alarmar(m, b)
   }
   // 2) soldado na rua e zona para onde ir: os predios em volta evacuam
   if (m.zonas.some((z) => !z.caida) && (m.passo & 1) === 0) {
@@ -128,9 +143,11 @@ export function passoMoradores(m: Mundo): void {
       }
     }
   }
-  // 3) saida pela porta, uns por vez
+  // 3) comida acabou (fora da zona): o predio inteiro sai em levas atras da zona
+  // 4) saida pela porta, uns por vez
   for (let b = fase; b < ps.length; b += 5) {
     if (m.moradores[b] <= 0) continue
+    if (m.evacuando[b] === 0 && m.passo >= m.estoqueAte[b] && g.zona[g.cel(ps[b].cx, ps[b].cy)] === 0) m.evacuando[b] = 1
     let n = 0
     while (m.fugindo[b] > 0 && m.moradores[b] > 0 && n < POR_VEZ) { if (!sair(m, b, true)) break; m.fugindo[b]--; n++ }
     while (m.evacuando[b] && m.moradores[b] > 0 && n < POR_VEZ) { if (!sair(m, b, false)) break; n++ }

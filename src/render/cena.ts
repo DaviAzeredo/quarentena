@@ -3,6 +3,9 @@ import { SOL_DIR } from './chao.ts'
 import { Qualidade } from './qualidade.ts'
 
 export const NEVOA_COR = 0x5c6670
+/** noite fria da UI tatica: ceu ardosia e chao quase preto (tema: --aco0/--aco3) */
+export const NOITE_CEU = 0x1e293b
+export const NOITE_CHAO = 0x0b111a
 /** neblina leve: o mapa grande e a cidade em volta tem que aparecer de longe */
 export const NEVOA_DENS = 0.00011
 
@@ -38,14 +41,19 @@ export class Cena {
   private ndc = new THREE.Vector2()
   readonly ehCelular: boolean
   readonly qualidade: Qualidade
+  readonly hemi: THREE.HemisphereLight
+  readonly sol: THREE.DirectionalLight
+  private pTela = new THREE.Vector3()
   aoPerderContexto: () => void = () => {}
 
   readonly canvas: HTMLCanvasElement
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas
     this.ehCelular = matchMedia('(pointer: coarse)').matches
-    // nitidez: MSAA sempre e densidade ate 2; a Qualidade baixa sozinha se o quadro passar do tempo
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: new URLSearchParams(location.search).get('msaa') !== '0', powerPreference: 'high-performance', alpha: false })
+    // MSAA so no PC (?msaa=1 / ?msaa=0 forcam): no celular a densidade ja e alta e o MSAA custa
+    // banda de memoria a cada quadro. Densidade: teto 1,5 no PC e 1,25 no celular (Qualidade)
+    const msaa = new URLSearchParams(location.search).get('msaa')
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: msaa === null ? !this.ehCelular : msaa !== '0', powerPreference: 'high-performance', alpha: false })
     this.qualidade = new Qualidade(window.devicePixelRatio, this.ehCelular)
     this.renderer.setPixelRatio(this.qualidade.densidadeAtual)
     this.renderer.setClearColor(NEVOA_COR)
@@ -54,11 +62,12 @@ export class Cena {
     // ceu de fim de tarde com neblina no horizonte (a mesma dos shaders dos predios)
     this.scene.fog = new THREE.FogExp2(NEVOA_COR, NEVOA_DENS)
     this.scene.background = ceu()
-    const hemi = new THREE.HemisphereLight(0xc9dcf2, 0x2a2620, 1.25)
-    this.scene.add(hemi)
-    const sol = new THREE.DirectionalLight(0xffe2b8, 1.9)
-    sol.position.copy(SOL_DIR).multiplyScalar(100)
-    this.scene.add(sol)
+    // so duas luzes globais (nenhuma PointLight): a noite o Jogo esfria o hemisferio e apaga o sol
+    this.hemi = new THREE.HemisphereLight(0xc9dcf2, 0x2a2620, 1.25)
+    this.scene.add(this.hemi)
+    this.sol = new THREE.DirectionalLight(0xffe2b8, 1.9)
+    this.sol.position.copy(SOL_DIR).multiplyScalar(100)
+    this.scene.add(this.sol)
     this.redimensionar()
     window.addEventListener('resize', () => this.redimensionar())
     // celular derruba o contexto WebGL sob pressao de memoria: avisa em vez de tela preta muda
@@ -113,7 +122,7 @@ export class Cena {
     this.ndc.set(((px - r.left) / r.width) * 2 - 1, -((py - r.top) / r.height) * 2 + 1)
     this.raycaster.setFromCamera(this.ndc, this.camera)
     this.plano.constant = -altura
-    const p = new THREE.Vector3()
+    const p = this.pTela
     if (!this.raycaster.ray.intersectPlane(this.plano, p)) return null
     return [p.x, -p.z]
   }

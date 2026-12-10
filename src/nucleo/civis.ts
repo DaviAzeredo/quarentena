@@ -3,6 +3,7 @@ import { descer } from './campo.ts'
 import { PASSA_CIVIL, type Mundo } from './mundo.ts'
 import { entrarPredio } from './predios.ts'
 import { perigoEm, subirPerigo } from './campos.ts'
+import { lentoEm } from './armadilhasHorda.ts'
 
 const PASSA_SALVO = PASSA_CIVIL
 
@@ -85,7 +86,7 @@ function civilPanico(m: Mundo, i: number, c: number, decide: boolean, algum: boo
   if (g.zona[c] > 0) { e.estado[i] = C_SALVO; e.vx[i] = 0; e.vy[i] = 0; return }
   const f = e.folego[i]
   e.folego[i] = f > 8 ? f - 8 : 0 // ~13 s de corrida (20 por segundo)
-  const vel = VEL.civilPanicoMin + ((VEL.civilPanicoMax - VEL.civilPanicoMin) * e.folego[i]) / 255
+  const vel = (VEL.civilPanicoMin + ((VEL.civilPanicoMax - VEL.civilPanicoMin) * e.folego[i]) / 255) * (m.nBile ? lentoEm(m, c) : 1)
   const pc = perigoEm(m, c)
   // quem tem muro de zona ao alcance continua correndo para ele: so se acalma longe de tudo
   const rumoPortao = m.temSeguranca && m.seguranca[c] < 2 * 90

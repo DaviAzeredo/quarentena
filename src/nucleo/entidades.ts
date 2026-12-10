@@ -16,6 +16,9 @@ export class Entidades {
   readonly timer: Int16Array
   readonly folego: Uint8Array
   readonly mira: Int32Array // alvo atual do soldado
+  /** zumbi curando: passo em que vira civil (0 = nao) e a geracao da cura (contagio) */
+  readonly curaAte: Int32Array
+  readonly curaGer: Uint8Array
   private livres: Int32Array
   private nLivres = 0
   hi = 0 // maior slot usado + 1
@@ -36,6 +39,7 @@ export class Entidades {
     this.timer = new Int16Array(cap)
     this.folego = new Uint8Array(cap)
     this.mira = new Int32Array(cap).fill(-1)
+    this.curaAte = new Int32Array(cap); this.curaGer = new Uint8Array(cap)
     this.livres = new Int32Array(cap)
   }
 
@@ -49,8 +53,15 @@ export class Entidades {
     this.x[i] = x; this.y[i] = y; this.z[i] = 0; this.vx[i] = 0; this.vy[i] = 0
     this.hp[i] = 1; this.camada[i] = -1; this.andar[i] = 0; this.degrau[i] = 0; this.passo[i] = 0
     this.alvo[i] = -1; this.timer[i] = 0; this.folego[i] = 0; this.mira[i] = -1
+    this.curaAte[i] = 0; this.curaGer[i] = 0
     this.vivos++
     return i
+  }
+
+  /** todos os campos por slot (a ordem espacial troca os slots de lugar em todos juntos) */
+  campos(): { [i: number]: number }[] {
+    return [this.x, this.y, this.z, this.vx, this.vy, this.tipo, this.sub, this.estado, this.dono, this.hp, this.camada, this.andar,
+      this.degrau, this.passo, this.alvo, this.timer, this.folego, this.mira, this.curaAte, this.curaGer]
   }
 
   remover(i: number): void {

@@ -10,6 +10,7 @@ const CSP = [
   "connect-src 'self' data: blob: https://0.peerjs.com wss://0.peerjs.com",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
+  "font-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ')

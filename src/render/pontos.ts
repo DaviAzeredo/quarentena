@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 
 import { NEVOA_COR, NEVOA_DENS } from './cena.ts'
+import { OCULTO_EXERCITO } from '../nucleo/constantes.ts'
 
 /**
  * cor (hex) e tamanho (m, altura da figura) por codigo de entidade (ver Simulacao.escreverPosicoes).
@@ -9,26 +10,34 @@ import { NEVOA_COR, NEVOA_DENS } from './cena.ts'
  */
 export const PALETA: [number, number][] = []
 for (let k = 0; k < 40; k++) PALETA.push([0x000000, 0])
-PALETA[1] = [0xffffff, 1.75] // civil
-PALETA[2] = [0xffffff, 1.75] // civil em panico (mesma cor: todo civil e civil)
-PALETA[3] = [0x5fc2ff, 1.75] // salvo na zona / contencao: azul da aura
-PALETA[4] = [0xffffff, 1.7] // abrigado num predio
-PALETA[8] = [0x5fd94a, 1.85] // zumbi
-PALETA[9] = [0x9cbf2e, 3.2] // baiacu
-PALETA[10] = [0xd2ff4d, 1.8] // corredor
-PALETA[11] = [0xc07dff, 2.1] // estalador visivel
-PALETA[12] = [0xc07dff, 2.1] // estalador escondido (o cliente do exercito troca por 0)
-PALETA[13] = [0x6a4a90, 2.0] // estalador escondido, visto pela propria horda
-export const CORES_DONO = [0x3d8bff, 0xffc93d, 0xff7a3d, 0xd64dff, 0x9aa7b5]
+/*
+ * Paleta da UI tatica (src/ui/tema.css): exercito ciano (--exe #00e5ff), aliado verde (--exe2),
+ * horda ambar (--hor #f59e0b) e vermelho (--bio #ef4444). Civil gelo #e2e8f0, salvo azul so na zona.
+ * Zumbi comum vermelho; todo especial ambar (o tamanho separa: baiacu e o maior).
+ */
+export const COR = { civil: 0xe2e8f0, salvo: 0x60a5fa, zumbi: 0xef4444, especial: 0xf59e0b, soldado: 0x00e5ff } as const
+PALETA[1] = [COR.civil, 1.75] // civil
+PALETA[2] = [COR.civil, 1.75] // civil em panico (mesma cor: todo civil e civil)
+PALETA[3] = [COR.salvo, 1.75] // salvo na zona / contencao: azul da aura
+PALETA[4] = [COR.civil, 1.7] // abrigado num predio
+PALETA[5] = [COR.especial, 1.95] // cuspidor (mutacao 4)
+PALETA[6] = [COR.especial, 1.9] // escalador (mutacao 5)
+PALETA[7] = [COR.especial, 2.4] // pustulento (mutacao 6)
+PALETA[8] = [COR.zumbi, 1.85] // zumbi
+PALETA[9] = [COR.especial, 3.2] // baiacu
+PALETA[10] = [COR.especial, 1.8] // corredor
+PALETA[11] = [COR.especial, 2.1] // estalador visivel
+PALETA[12] = [COR.especial, 2.1] // estalador escondido (o cliente do exercito troca por 0)
+PALETA[13] = [0x7a4a05, 2.0] // estalador escondido, visto pela propria horda (ambar apagado)
+PALETA[14] = [0x8ff5e0, 1.95] // zumbi curando (A Cura): vira civil em segundos
+/** cor de cada jogador do exercito: o primeiro ciano, o aliado verde; 4 e neutro */
+export const CORES_DONO = [COR.soldado, 0x4ade80, 0x67e8f9, 0x86efac, 0x9aa7b5]
 for (let d = 0; d < 5; d++) for (let s = 0; s < 4; s++) PALETA[16 + d * 4 + s] = [CORES_DONO[d], s === 1 ? 2.3 : 2.1]
 /** menor tamanho na tela (px de CSS, vezes a densidade): de longe cada um vira um ponto firme, nunca some */
 const MIN_PX = PALETA.map((_, k) => (k >= 1 && k <= 4 ? 1.8 : k >= 16 ? 3.2 : 2.3))
-/** lanternas, holofotes, sinalizadores e drones que o shader testa (vertice a vertice: poucos) */
-export const MAX_LUZES = 64
 const cru = (c: number) => new THREE.Color().setHex(c, THREE.LinearSRGBColorSpace)
 
 const VERT = /* glsl */ `
-#define MAX_LUZES 64
 attribute vec3 aA;
 attribute vec3 aB;
 attribute float aCor;
@@ -41,22 +50,16 @@ uniform float uMin[40];
 uniform float uNevoaDens;
 uniform float uNoite;
 uniform float uHorda;
-uniform vec3 uLuzes[MAX_LUZES];
-uniform int uNLuzes;
-/** 1 dentro de lanterna, holofote, sinalizador ou drone; 0 no escuro */
+uniform sampler2D uMapaLuz;
+uniform vec2 uMapaInv;
+/** 1 dentro de lanterna (de cada soldado), holofote, sinalizador ou drone; 0 no escuro (mapa de luz) */
 float luzEm(vec2 p) {
-  float l = 0.0;
-  for (int k = 0; k < MAX_LUZES; k++) {
-    if (k >= uNLuzes) break;
-    vec3 f = uLuzes[k];
-    l = max(l, 1.0 - smoothstep(f.z * 0.75, f.z, distance(p, f.xy)));
-  }
-  return l;
+  return texture2D(uMapaLuz, p * uMapaInv).r;
 }
 /** quanto o ponto aparece a noite: tropa sempre; civil e zumbi so na luz (a horda ve a propria um pouco) */
 float visivelNoite(int k, vec2 p) {
   if (uNoite < 0.01 || k >= 16) return 1.0;
-  float piso = (k >= 8 && k <= 13 && uHorda > 0.5) ? 0.4 : 0.1;
+  float piso = (k >= 5 && k <= 13 && uHorda > 0.5) ? 0.4 : 0.1;
   return mix(1.0, max(piso, luzEm(p)), uNoite);
 }
 varying vec3 vCor;
@@ -105,7 +108,6 @@ void main() {
 }`
 
 const VERT_BRILHO = /* glsl */ `
-#define MAX_LUZES 64
 attribute vec3 aA;
 attribute vec3 aB;
 attribute float aCor;
@@ -117,28 +119,22 @@ uniform float uDens;
 uniform float uNevoaDens;
 uniform float uNoite;
 uniform float uHorda;
-uniform vec3 uLuzes[MAX_LUZES];
-uniform int uNLuzes;
-/** 1 dentro de lanterna, holofote, sinalizador ou drone; 0 no escuro */
+uniform sampler2D uMapaLuz;
+uniform vec2 uMapaInv;
+/** 1 dentro de lanterna (de cada soldado), holofote, sinalizador ou drone; 0 no escuro (mapa de luz) */
 float luzEm(vec2 p) {
-  float l = 0.0;
-  for (int k = 0; k < MAX_LUZES; k++) {
-    if (k >= uNLuzes) break;
-    vec3 f = uLuzes[k];
-    l = max(l, 1.0 - smoothstep(f.z * 0.75, f.z, distance(p, f.xy)));
-  }
-  return l;
+  return texture2D(uMapaLuz, p * uMapaInv).r;
 }
 /** quanto o ponto aparece a noite: tropa sempre; civil e zumbi so na luz (a horda ve a propria um pouco) */
 float visivelNoite(int k, vec2 p) {
   if (uNoite < 0.01 || k >= 16) return 1.0;
-  float piso = (k >= 8 && k <= 13 && uHorda > 0.5) ? 0.4 : 0.1;
+  float piso = (k >= 5 && k <= 13 && uHorda > 0.5) ? 0.4 : 0.1;
   return mix(1.0, max(piso, luzEm(p)), uNoite);
 }
 varying vec3 vCor;
 void main() {
   int k = int(aCor + 0.5);
-  bool zumbi = (k >= 8 && k <= 11) || k == 13;
+  bool zumbi = (k >= 5 && k <= 11) || k == 13;
   if (!zumbi) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; vCor = vec3(0.0); return; }
   vec3 p = mix(aA, aB, uT) * 0.25;
   vec4 mv = modelViewMatrix * vec4(p.x, p.z + 0.9, -p.y, 1.0);
@@ -157,6 +153,8 @@ void main() {
   float a = exp(-dot(d, d) * 16.0) * 0.55;
   gl_FragColor = vec4(vCor * a, a);
 }`
+
+const ATRIBUTOS = ['aA', 'aB', 'aCor'] as const
 
 /** tamanho do brilho (px min, max) por nivel de qualidade: e o maior gasto de pixel (aditivo, sobreposto) */
 const BRILHO = [[4, 22], [5, 32], [7, 46]]
@@ -183,12 +181,12 @@ export class Pontos {
         uT: { value: 1 }, uEscala: { value: 800 },
         uPaleta: { value: PALETA.map(([c]) => cru(c)) },
         uTam: { value: PALETA.map(([, t]) => t) },
-        uMin: { value: MIN_PX },
+        uMin: { value: MIN_PX.slice() },
         uDens: { value: 1 },
         uNevoaDens: { value: NEVOA_DENS },
         uNevoaCor: { value: cru(NEVOA_COR) },
-        uNoite: { value: 0 }, uHorda: { value: 0 }, uNLuzes: { value: 0 },
-        uLuzes: { value: Array.from({ length: MAX_LUZES }, () => new THREE.Vector3()) },
+        uNoite: { value: 0 }, uHorda: { value: 0 },
+        uMapaLuz: { value: null }, uMapaInv: { value: new THREE.Vector2(0, 0) },
         // postura da figura pela inclinacao da camera
         uE: { value: 0.5 },
       },
@@ -197,7 +195,7 @@ export class Pontos {
     this.obj.frustumCulled = false
     this.matBrilho = new THREE.ShaderMaterial({
       vertexShader: VERT_BRILHO, fragmentShader: FRAG_BRILHO, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: { uT: this.mat.uniforms.uT, uEscala: this.mat.uniforms.uEscala, uPaleta: this.mat.uniforms.uPaleta, uNevoaDens: this.mat.uniforms.uNevoaDens, uDens: this.mat.uniforms.uDens, uNoite: this.mat.uniforms.uNoite, uHorda: this.mat.uniforms.uHorda, uNLuzes: this.mat.uniforms.uNLuzes, uLuzes: this.mat.uniforms.uLuzes, uBrilhoTam: { value: new THREE.Vector2(BRILHO[2][0], BRILHO[2][1]) } },
+      uniforms: { uT: this.mat.uniforms.uT, uEscala: this.mat.uniforms.uEscala, uPaleta: this.mat.uniforms.uPaleta, uNevoaDens: this.mat.uniforms.uNevoaDens, uDens: this.mat.uniforms.uDens, uNoite: this.mat.uniforms.uNoite, uHorda: this.mat.uniforms.uHorda, uMapaLuz: this.mat.uniforms.uMapaLuz, uMapaInv: this.mat.uniforms.uMapaInv, uBrilhoTam: { value: new THREE.Vector2(BRILHO[2][0], BRILHO[2][1]) } },
     })
     this.brilho = new THREE.Points(this.geo, this.matBrilho)
     this.brilho.frustumCulled = false
@@ -218,13 +216,35 @@ export class Pontos {
     this.geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cap * 3), 3))
   }
 
-  /** chega um quadro novo: o atual vira o anterior */
-  quadro(n: number, pos: Int16Array, cor: Uint8Array, filtro?: (k: number) => number): void {
+  /** copia do quadro anterior para reordenar (reusada: sem alocar por quadro) */
+  private vb = new Int16Array(0)
+  private va = new Uint8Array(0)
+
+  /** o nucleo trocou slots de lugar (ordem espacial): o quadro anterior segue quem mudou de slot */
+  reordenar(origem: Int32Array): void {
+    const n = Math.min(this.cap, origem.length), b = this.b, ant = this.corAnt
+    if (this.vb.length < n * 3) { this.vb = new Int16Array(this.cap * 3); this.va = new Uint8Array(this.cap) }
+    const vb = this.vb, va = this.va
+    vb.set(b.subarray(0, n * 3)); va.set(ant.subarray(0, n))
+    for (let i = 0; i < n; i++) {
+      const o = origem[i]
+      if (o === i || o >= n) continue
+      b[i * 3] = vb[o * 3]; b[i * 3 + 1] = vb[o * 3 + 1]; b[i * 3 + 2] = vb[o * 3 + 2]; ant[i] = va[o]
+    }
+  }
+
+  /**
+   * chega um quadro novo: o atual vira o anterior. visao: 0 exercito (nao ve quem esta oculto nem o
+   * estalador escondido), 1 horda (ve tudo; o proprio estalador escondido apagado), -1 sem filtro.
+   * Filtro em linha (sem closure chamada 100 mil vezes por quadro).
+   */
+  quadro(n: number, pos: Int16Array, cor: Uint8Array, visao = -1): void {
     this.garantir(n)
     const a = this.a, b = this.b, c = this.cor, ant = this.corAnt
     for (let i = 0; i < n; i++) {
       let k = cor[i]
-      if (filtro) k = filtro(k)
+      if (visao === 0) { if (k & OCULTO_EXERCITO || k === 12) k = 0 }
+      else if (visao === 1) { k &= ~OCULTO_EXERCITO; if (k === 12) k = 13 }
       const i3 = i * 3
       if (ant[i] === 0 || k === 0) { a[i3] = pos[i3]; a[i3 + 1] = pos[i3 + 1]; a[i3 + 2] = pos[i3 + 2] }
       else { a[i3] = b[i3]; a[i3 + 1] = b[i3 + 1]; a[i3 + 2] = b[i3 + 2] }
@@ -232,7 +252,8 @@ export class Pontos {
       c[i] = k; ant[i] = k
     }
     for (let i = n; i < this.cap && ant[i] !== 0; i++) { c[i] = 0; ant[i] = 0 }
-    for (const nome of ['aA', 'aB', 'aCor']) {
+    for (let q = 0; q < 3; q++) {
+      const nome = ATRIBUTOS[q]
       const at = this.geo.getAttribute(nome) as THREE.BufferAttribute
       at.clearUpdateRanges()
       at.addUpdateRange(0, nome === 'aCor' ? n : n * 3)
@@ -256,13 +277,24 @@ export class Pontos {
   codigo(i: number): number { return this.cor[i] }
 
   /** noite (0..1), perspectiva da horda e as luzes: [x, y, raio, ...] em metros */
-  luzes(noite: number, horda: boolean, l: number[]): void {
+  /** noite (0..1), visao da horda e o mapa de luz (textura do mapa inteiro; inv = 1 / tamanho em m) */
+  /** passiva Visao Noturna (arvore R2): baiacu, corredor e estalador visivel maiores e mais vivos */
+  private destaque = false
+  destacarEspeciais(ligar: boolean): void {
+    if (ligar === this.destaque) return
+    this.destaque = ligar
+    const u = this.mat.uniforms, tam = u.uTam.value as number[], min = u.uMin.value as number[], pal = u.uPaleta.value as THREE.Color[]
+    for (const k of [9, 10, 11]) {
+      tam[k] = PALETA[k][1] * (ligar ? 1.45 : 1)
+      min[k] = ligar ? MIN_PX[k] * 1.9 : MIN_PX[k]
+      pal[k] = cru(PALETA[k][0]).lerp(cru(0xffffff), ligar ? 0.3 : 0)
+    }
+  }
+
+  luzes(noite: number, horda: boolean, mapa: THREE.Texture, inv: THREE.Vector2): void {
     const u = this.mat.uniforms
     u.uNoite.value = noite; u.uHorda.value = horda ? 1 : 0
-    const v = u.uLuzes.value as THREE.Vector3[]
-    const n = Math.min(MAX_LUZES, l.length / 3)
-    for (let k = 0; k < n; k++) v[k].set(l[k * 3], l[k * 3 + 1], l[k * 3 + 2])
-    u.uNLuzes.value = n
+    u.uMapaLuz.value = mapa; (u.uMapaInv.value as THREE.Vector2).copy(inv)
   }
 
   nivel(n: number): void {

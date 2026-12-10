@@ -26,9 +26,10 @@ export function atualizarCampos(m: Mundo, forcar = false): void {
   // 3,2 s porque a versao muda o tempo todo; ali espera 16 s e so expande perto da horda.
   const desde = m.passo - m.passoAtrator, espera = nCel > MAPA_MUITO_GRANDE ? 40 : P
   if (forcar || (f === (P === 5 ? 4 : 5) && !m.cgAtrator?.calculando && (desde >= 40 || (desde >= espera && m.versaoAtrator !== m.versaoEstruturas)))) { if (m.grossa) atualizarGrossa(m); campoAtrator(m); m.passoAtrator = m.passo }
-  // atrator grosso (mapa muito grande): 12 passos, por cima do perigo e do alvo; troca quando acaba
+  // atrator grosso (mapa muito grande): 24 passos (com 12 a fatia passava de 15 ms), por cima do perigo
+  // e do alvo; troca quando acaba (recomeca so 40 passos depois do inicio)
   const ca = m.cgAtrator
-  if (ca && ca.calculando) ca.avancar(forcar || m.passo - m.passoAtrator >= 11 ? Infinity : ca.orcamentoPara(11, ORCAMENTO_FATIA))
+  if (ca && ca.calculando) ca.avancar(forcar || m.passo - m.passoAtrator >= JANELA_ATRATOR - 1 ? Infinity : ca.orcamentoPara(JANELA_ATRATOR - 1, ORCAMENTO_FATIA))
   if (forcar || (f === 3 && m.versaoSeguranca !== m.grade.versao)) campoSeguranca(m)
   // barulho de tiro: so quando houve tiro (passo 1 da agenda); some 6 s depois do ultimo
   if (f === 1 && m.ruidoFontes.length) campoRuido(m)
@@ -42,6 +43,8 @@ export function atualizarCampos(m: Mundo, forcar = false): void {
  * lockstep). O orcamento real divide o tamanho do ultimo calculo pelos passos da janela.
  */
 export const ORCAMENTO_FATIA = 30000
+/** passos do calculo fatiado do atrator grosso */
+const JANELA_ATRATOR = 24
 
 /**
  * Mapa muito grande: perigo, alvo e atrator na grade grossa (6 m), cada um calculado atras em fatias.
@@ -72,17 +75,20 @@ export function perigoEm(m: Mundo, c: number): number { return m.cgPerigo ? m.cg
 export function alvoEm(m: Mundo, c: number): number { return m.cgAlvo ? m.cgAlvo.valor(c) : m.alvoZ[c] }
 export function atratorEm(m: Mundo, c: number): number { return m.cgAtrator ? m.cgAtrator.valor(c) : m.atrator[c] }
 /** vizinho para descer o alvo (zumbi) */
-export function descerAlvo(m: Mundo, c: number): number { const g = m.grade; return m.cgAlvo ? m.cgAlvo.descer(g.tipo, PASSA_ZUMBI, c) : descer(m.alvoZ, g.W, g.H, g.tipo, PASSA_ZUMBI, c) }
+export function descerAlvo(m: Mundo, c: number): number { const g = m.grade; return m.cgAlvo ? m.cgAlvo.descer(g.tipo, PASSA_ZUMBI, c, g.versao) : descer(m.alvoZ, g.W, g.H, g.tipo, PASSA_ZUMBI, c) }
 /** vizinho para descer o atrator (zumbi) */
-export function descerAtrator(m: Mundo, c: number): number { const g = m.grade; return m.cgAtrator ? m.cgAtrator.descer(g.tipo, PASSA_ZUMBI, c) : descer(m.atrator, g.W, g.H, g.tipo, PASSA_ZUMBI, c) }
+export function descerAtrator(m: Mundo, c: number): number { const g = m.grade; return m.cgAtrator ? m.cgAtrator.descer(g.tipo, PASSA_ZUMBI, c, g.versao) : descer(m.atrator, g.W, g.H, g.tipo, PASSA_ZUMBI, c) }
 /** vizinho para fugir do perigo (civil: atravessa muro) */
-export function subirPerigo(m: Mundo, c: number): number { const g = m.grade; return m.cgPerigo ? m.cgPerigo.subir(g.tipo, PASSA_CIVIL, c) : subir(m.perigo, g.W, g.H, g.tipo, PASSA_CIVIL, c) }
+export function subirPerigo(m: Mundo, c: number): number { const g = m.grade; return m.cgPerigo ? m.cgPerigo.subir(g.tipo, PASSA_CIVIL, c, g.versao) : subir(m.perigo, g.W, g.H, g.tipo, PASSA_CIVIL, c) }
 /**
  * O zumbi esta na fonte do atrator (muro, portao, porta ocupada, marca)? Na grade fina e o valor 0;
  * na grossa o 0 vale para o bloco todo, entao confere a celula: so cerca quem encosta no alvo.
  */
 export function naFonteDoAtrator(m: Mundo, c: number): boolean {
-  if (atratorEm(m, c) !== 0) return false
+  const v = atratorEm(m, c)
+  // porta de casa com morador (faro): a fonte comeca em FARO, nao em 0
+  if (v <= FARO) { const pd = m.grade.portaDe[c]; if (pd >= 0 && m.moradores[pd] > 0) return true }
+  if (v !== 0) return false
   if (!m.cgAtrator) return true
   const g = m.grade, W = g.W, H = g.H, pd = g.portaDe[c]
   if (pd >= 0) return true
@@ -166,7 +172,7 @@ export function campoPerigo(m: Mundo): void {
     if (c < 0) continue
     F[n] = c; I[n] = CAMPO.base; n++
   }
-  if (m.cgPerigo) m.cgPerigo.iniciar(F, I, n, CAMPO.perigoLimite, mascaraPerigo(m), null)
+  if (m.cgPerigo) { mascaraPerigo(m); m.cgPerigo.iniciar(F, I, n, CAMPO.perigoLimite, null, null, m.blocosPerigo, Math.ceil(m.grade.W / B)) }
   else m.calc.calcular(m.perigo, m.grade.tipo, PASSA_ZUMBI, F, I, n, CAMPO.perigoLimite, mascaraPerigo(m))
 }
 
@@ -242,7 +248,10 @@ export function campoAlvo(m: Mundo): void {
   else m.calc.calcular(m.alvoZ, g.tipo, PASSA_ZUMBI, F, null, n, CAMPO.visao, m.perigo)
 }
 
-/** atrator: muros, portoes, portas ocupadas e marcas de horda. Sem limite. */
+/** peso do faro: a porta de casa com morador vale como fonte a ~30 m a mais que muro, guarnicao e marca */
+export const FARO = 20
+
+/** atrator: muros, portoes, portas ocupadas, marcas de horda e (faro) casas com morador. Sem limite. */
 export function campoAtrator(m: Mundo): void {
   const g = m.grade, F = m.fontes, W = g.W
   let n = 0
@@ -254,12 +263,18 @@ export function campoAtrator(m: Mundo): void {
       for (const v of viz) if (v >= 0 && v < g.tipo.length && g.tipo[v] === G_LIVRE && g.zona[v] === 0) F[n++] = v
     }
   }
-  for (const p of g.predios) if (m.ocCiv[p.id] + m.ocSold[p.id] > 0) for (const c of p.portas) F[n++] = c
-  for (const mk of m.marcas) F[n++] = g.cel(mk.x, mk.y)
+  const I = m.iniciais
+  for (const p of g.predios) if (m.ocCiv[p.id] + m.ocSold[p.id] > 0) for (const c of p.portas) { F[n] = c; I[n++] = 0 }
+  for (const mk of m.marcas) { F[n] = g.cel(mk.x, mk.y); I[n++] = 0 }
+  // predio especial (base, hospital): a porta chama a horda sempre, cheio ou vazio
+  for (const s of m.especiais) for (const c of g.predios[s.predio].portas) F[n++] = c
+  for (let k = 0; k < n; k++) I[k] = 0
+  // faro: porta de casa com morador chama a horda sem alvo, com peso menor (FARO a mais que muro e marca)
+  for (const p of g.predios) if (m.moradores[p.id] > 0 && m.ocCiv[p.id] + m.ocSold[p.id] === 0) for (const c of p.portas) { F[n] = c; I[n++] = FARO }
   m.temAtrator = n > 0
   m.versaoAtrator = m.versaoEstruturas
-  if (m.cgAtrator) m.cgAtrator.iniciar(F, null, n, 60000, mascaraAtrator(m), null)
-  else m.calc.calcular(m.atrator, g.tipo, PASSA_ZUMBI, F, null, n, 60000, null)
+  if (m.cgAtrator) { mascaraAtrator(m); m.cgAtrator.iniciar(F, I, n, 60000, null, null, m.blocosAtrator, Math.ceil(W / B)) }
+  else m.calc.calcular(m.atrator, g.tipo, PASSA_ZUMBI, F, I, n, 60000, null)
 }
 
 /** seguranca: distancia ate o muro de zona mais proximo, andando como civil (civil atravessa muro) */

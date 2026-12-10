@@ -164,11 +164,17 @@ export class CampoGrosso {
   private limite = 0
   private mascaraFina: Uint16Array | null = null
   private mascaraNo: Uint16Array | null = null
+  /** mascara por bloco de 8x8 celulas finas (4x4 nos): 0 = nao expande. Le um Uint8 pequeno em vez de mascaraFina[rep[N]] (duas leituras espalhadas em 13 MB) */
+  private blocos: Uint8Array | null = null
+  private bwBlocos = 0
   private feitasAgora = 0
   ultimoTotal = 0
 
-  constructor(g: GradeGrossa) {
-    this.g = g
+  /** campo so de subir (perigo): ninguem desce ate a fonte, entao nao guarda o mapa no -> fonte (190 mil Map.set no inicio) */
+  private readonly semFonte: boolean
+
+  constructor(g: GradeGrossa, semFonte = false) {
+    this.g = g; this.semFonte = semFonte
     const n = g.adj.length
     this.dist = new Uint16Array(n).fill(INF); this.distT = new Uint16Array(n).fill(INF)
     const t = Math.min(n, 1 << 15)
@@ -178,7 +184,8 @@ export class CampoGrosso {
   get calculando(): boolean { return this.ativo }
 
   /** fontes em celulas finas (com valor inicial opcional); mascara fina (por celula) ou por no; INF = nao expande ali */
-  iniciar(fontes: Int32Array, iniciais: Uint16Array | null, nF: number, limite: number, mascaraFina: Uint16Array | null, mascaraNo: Uint16Array | null): void {
+  iniciar(fontes: Int32Array, iniciais: Uint16Array | null, nF: number, limite: number, mascaraFina: Uint16Array | null, mascaraNo: Uint16Array | null, blocos: Uint8Array | null = null, bwBlocos = 0): void {
+    this.blocos = blocos; this.bwBlocos = bwBlocos
     this.distT.fill(INF); this.fonteT.clear()
     if (nF > this.fontes.length) { const t = Math.max(nF, this.fontes.length * 2); this.fontes = new Int32Array(t); this.chaves = new Int32Array(t); this.ordem = new Int32Array(t) }
     let maxIni = 0
@@ -192,8 +199,8 @@ export class CampoGrosso {
     this.tam.fill(0)
     this.ativo = true
     if (nF === 0) return
+    // as fontes entram no avancar, dentro do orcamento (190 mil fontes custavam 10 ms num passo so)
     this.d = this.chaves[this.ordem[0]]
-    this.injeta(this.d)
   }
 
   private por(v: number, no: number): void {
@@ -204,27 +211,31 @@ export class CampoGrosso {
     this.pendentes++
   }
 
-  private injeta(ate: number): void {
-    const g = this.g, dist = this.distT
-    while (this.prox < this.nF && this.chaves[this.ordem[this.prox]] <= ate) {
-      const k = this.ordem[this.prox++], c = this.fontes[k], v = this.chaves[k]
-      if (c < 0) continue
-      const no = g.no(c)
-      if (no >= 0 && v < dist[no]) { dist[no] = v; this.fonteT.set(no, c); this.por(v, no) }
-    }
+  /** a proxima fonte da fila entra no campo (se melhora o no dela) */
+  private injetaUma(): void {
+    const k = this.ordem[this.prox++], c = this.fontes[k], v = this.chaves[k]
+    if (c < 0) return
+    const no = this.g.no(c), dist = this.distT
+    if (no >= 0 && v < dist[no]) { dist[no] = v; if (!this.semFonte) this.fonteT.set(no, c); this.por(v, no) }
   }
 
   /** processa ate `orcamento` nos; true = terminou e o campo novo ja esta na frente */
   avancar(orcamento: number): boolean {
     if (!this.ativo) return true
     const g = this.g, Wc = g.Wc, adj = g.adj, rep = g.rep, dist = this.distT, limite = this.limite
-    const mf = this.mascaraFina, mn = this.mascaraNo, baldes = this.baldes, tam = this.tam
+    const mf = this.mascaraFina, mn = this.mascaraNo, baldes = this.baldes, tam = this.tam, bl = this.blocos, bwB = this.bwBlocos
     // deslocamento do bloco vizinho por direcao (o bit so existe se o vizinho existe: sem conta de borda)
     const off0 = -1, off1 = 1, off2 = -Wc, off3 = Wc, off4 = -Wc - 1, off5 = -Wc + 1, off6 = Wc - 1, off7 = Wc + 1
     let feitas = 0
     while (this.pendentes > 0 || this.prox < this.nF) {
       if (this.n < 0) {
-        if (this.pendentes === 0) { this.d = this.chaves[this.ordem[this.prox]]; this.injeta(this.d) }
+        if (this.pendentes === 0 && this.chaves[this.ordem[this.prox]] > this.d) this.d = this.chaves[this.ordem[this.prox]]
+        // fontes ate d entram antes de tirar o balde de d; cada uma conta no orcamento
+        while (this.prox < this.nF && this.chaves[this.ordem[this.prox]] <= this.d) {
+          if (feitas >= orcamento) { this.feitasAgora += feitas; return false }
+          feitas++
+          this.injetaUma()
+        }
         const bi = this.d & 7
         this.n = tam[bi]; tam[bi] = 0; this.k = 0
       }
@@ -240,9 +251,11 @@ export class CampoGrosso {
         const a = adj[no]
         if (a === 0) continue
         const b = no >> 1
+        const bxb = bl !== null ? b % Wc : 0, byb = bl !== null ? (b - bxb) / Wc : 0
         for (let dir = 0; dir < 8; dir++) {
           const bits = (a >> (dir * 2)) & 3
           if (bits === 0) continue
+          if (bl !== null && bl[((byb + DYF[dir]) >> 2) * bwB + ((bxb + DXF[dir]) >> 2)] === 0) continue
           const nb = b + (dir === 0 ? off0 : dir === 1 ? off1 : dir === 2 ? off2 : dir === 3 ? off3 : dir === 4 ? off4 : dir === 5 ? off5 : dir === 6 ? off6 : off7)
           const nd = dir < 4 ? d4 : d6, bi = dir < 4 ? b4 : b6
           for (let cmp = 0; cmp < 2; cmp++) {
@@ -262,13 +275,14 @@ export class CampoGrosso {
       this.k = k; this.pendentes = pend
       this.n = -1
       this.d++
-      this.injeta(this.d)
     }
     this.ativo = false
     this.ultimoTotal = this.feitasAgora + feitas
     // troca: o campo novo vai para a frente
     const t = this.dist; this.dist = this.distT; this.distT = t
+    this.geracao++
     const f = this.fonte; this.fonte = this.fonteT; this.fonteT = f
+    this.novoSelo()
     return true
   }
 
@@ -296,10 +310,51 @@ export class CampoGrosso {
    * Vizinho fino de menor valor (descer). Sem vizinho de no melhor: a celula irma (mesmo no) que
    * encosta num no melhor; no no de fonte, o passo para a celula fina da fonte. -1 se nada melhora.
    */
-  descer(tipo: Uint8Array, passa: Uint8Array, c: number): number { return this.passo(tipo, passa, c, 1) }
+  descer(tipo: Uint8Array, passa: Uint8Array, c: number, versaoFina = -1): number { return this.memorizado(tipo, passa, c, 1, versaoFina) }
 
   /** vizinho fino de maior valor (fugir); INF conta como o maior */
-  subir(tipo: Uint8Array, passa: Uint8Array, c: number): number { return this.passo(tipo, passa, c, -1) }
+  subir(tipo: Uint8Array, passa: Uint8Array, c: number, versaoFina = -1): number { return this.memorizado(tipo, passa, c, -1, versaoFina) }
+
+  /**
+   * Memoria do passo por celula fina: 4 bits de selo + 4 de direcao (0-7, 8 = nenhum). Com 200 mil
+   * zumbis muitos descem da mesma celula no mesmo campo; o passo cru le 8 vizinhos espalhados em
+   * 6,7 milhoes de celulas. Exata: o selo muda quando o campo troca, a grade grossa muda ou a grade
+   * fina muda (versaoFina; sem ela, -1, nao memoriza). Ocupa 1 byte por celula fina.
+   */
+  private memo: Uint8Array | null = null
+  private selo = 1
+  /** sobe a cada troca do campo (quem guarda valor() de fora sabe que mudou) */
+  geracao = 0
+  private memoFina = -2
+  private memoGrossa = -2
+  private memoPassa: Uint8Array | null = null
+  private memoSinal = 0
+
+  /** novo selo (o campo trocou); ao dar a volta (15) zera a memoria */
+  private novoSelo(): void {
+    if (++this.selo > 15) { this.selo = 1; if (this.memo) this.memo.fill(0) }
+  }
+
+  private memorizado(tipo: Uint8Array, passa: Uint8Array, c: number, sinal: number, versaoFina: number): number {
+    if (versaoFina < 0) return this.passo(tipo, passa, c, sinal)
+    const g = this.g
+    let memo = this.memo
+    if (memo === null) { memo = this.memo = new Uint8Array(g.W * g.H) }
+    if (this.memoFina !== versaoFina || this.memoGrossa !== g.versao || this.memoPassa !== passa || this.memoSinal !== sinal) {
+      this.memoFina = versaoFina; this.memoGrossa = g.versao; this.memoPassa = passa; this.memoSinal = sinal
+      this.novoSelo()
+    }
+    const v = memo[c], W = g.W
+    if ((v >> 4) === this.selo) { const k = v & 15; return k === 8 ? -1 : c + DYF[k] * W + DXF[k] }
+    const n = this.passo(tipo, passa, c, sinal)
+    let k = 8
+    if (n >= 0) {
+      const x = c % W, dx = (n % W) - x, dy = (n - c - dx) / W
+      k = DIR[(dy + 1) * 3 + dx + 1]
+    }
+    memo[c] = (this.selo << 4) | k
+    return n
+  }
 
   /** valor do no na celula fina (x, y) = c, sem divisao (o laco do zumbi chama muito) */
   private v(x: number, y: number, c: number): number {
@@ -309,7 +364,9 @@ export class CampoGrosso {
 
   private passo(tipo: Uint8Array, passa: Uint8Array, c: number, sinal: number): number {
     const g = this.g, W = g.W, H = g.H, x = c % W, y = (c - x) / W
-    const v0 = this.v(x, y, c)
+    const comp = g.comp, dist = this.dist, Wc = g.Wc
+    const k0 = comp[c]
+    const v0 = k0 === 255 ? INF : dist[(((y >> 1) * Wc + (x >> 1)) << 1) | k0]
     let melhor = -1, vm = v0
     for (let k = 0; k < 8; k++) {
       const nx = x + DXF[k], ny = y + DYF[k]
@@ -317,7 +374,8 @@ export class CampoGrosso {
       const n = ny * W + nx
       if (!passa[tipo[n]]) continue
       if (k >= 4 && (!passa[tipo[y * W + nx]] || !passa[tipo[ny * W + x]])) continue
-      const v = this.v(nx, ny, n)
+      const kn = comp[n]
+      const v = kn === 255 ? INF : dist[(((ny >> 1) * Wc + (nx >> 1)) << 1) | kn]
       if (sinal > 0 ? v < vm : v > vm) { vm = v; melhor = n }
     }
     if (melhor >= 0) return melhor

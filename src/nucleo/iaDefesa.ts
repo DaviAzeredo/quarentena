@@ -94,6 +94,8 @@ export function iaDefesaPasso(m: Mundo): void {
     let melhor = -1, n = 0
     for (let k = 0; k < d.length; k++) if (d[k] > n) { n = d[k]; melhor = k }
     if (melhor < 0) continue
+    // tutorial da horda: exercito manso, so os postos da preparacao atiram
+    if (m.cfg.tutorial) continue
     const x = ((melhor % bw) + 0.5) * B, y = (Math.floor(melhor / bw) + 0.5) * B
     // noite: sinalizador sobre a maior horda perto da zona, se ali estiver escuro (um no ceu por vez)
     if (luzDoDia(m) < 0.3 && n >= 6 && jog.dinheiro >= 400 && !m.luzes.some((l) => l.dono === j && l.ate >= 0) && !iluminado(m, x, y)) {

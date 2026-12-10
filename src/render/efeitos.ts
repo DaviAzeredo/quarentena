@@ -30,6 +30,14 @@ export class Efeitos {
   private faiscaGeo = new THREE.BufferGeometry()
   private faiscaMat: THREE.ShaderMaterial
   private nFaisca = 0
+  /** posicoes novas desde o ultimo upload (so eventos() escreve posicao) */
+  private sujoTiro = false
+  private sujoExpl = false
+  private sujoFaisca = false
+  /** ainda havia algo apagando no quadro anterior (a cor/tempo precisa subir mais uma vez) */
+  private vivoTiro = false
+  private vivoExpl = false
+  private vivoFaisca = false
 
   constructor() {
     const g = new THREE.BufferGeometry()
@@ -87,11 +95,13 @@ export class Efeitos {
         this.tiroT[i] = 0
         this.faisca(ev[k + 1], ev[k + 3], -ev[k + 2], 0)
         this.faisca(ev[k + 4], ev[k + 6], -ev[k + 5], 1)
+        this.sujoTiro = true
         k += 7
       } else if (t === 2 || t === 5) {
         const i = this.nExpl++ % MAX_EXPL
         this.explPos[i * 3] = ev[k + 1]; this.explPos[i * 3 + 1] = 1; this.explPos[i * 3 + 2] = -ev[k + 2]
         this.explR[i] = ev[k + 3]; this.explT[i] = 0
+        this.sujoExpl = true
         k += 4
       } else if (t === 3 || t === 4 || t === 6) k += 4
       else break
@@ -107,37 +117,46 @@ export class Efeitos {
     const j = this.nFaisca++ % MAX_FAISCAS
     this.faiscaPos[j * 3] = x; this.faiscaPos[j * 3 + 1] = y; this.faiscaPos[j * 3 + 2] = z
     this.faiscaT[j] = 0; this.faiscaTipo[j] = tipo
+    this.sujoFaisca = true
   }
 
-  /** avanca o desbotamento (dt em s) */
+  /**
+   * avanca o desbotamento (dt em s). Sobe para a placa so o que mudou: posicao quando chegou evento,
+   * tempo/cor enquanto alguem ainda apaga. Sem tiro na tela, zero upload (antes ~200 KB por quadro).
+   */
   animar(dt: number, escala: number, densidade = 1): void {
     this.girar(dt)
     this.explMat.uniforms.uDens.value = densidade
     const nf = Math.min(this.nFaisca, MAX_FAISCAS)
-    for (let j = 0; j < nf; j++) if (this.faiscaT[j] < 1) this.faiscaT[j] = Math.min(1, this.faiscaT[j] + dt * 2.5)
-    this.faiscaGeo.setDrawRange(0, nf)
-    this.faiscaGeo.attributes.position.needsUpdate = true
-    this.faiscaGeo.attributes.aT.needsUpdate = true
-    this.faiscaGeo.attributes.aTipo.needsUpdate = true
+    let vf = false
+    for (let j = 0; j < nf; j++) if (this.faiscaT[j] < 1) { this.faiscaT[j] = Math.min(1, this.faiscaT[j] + dt * 2.5); vf = true }
+    this.faiscaGeo.setDrawRange(0, vf ? nf : 0)
+    if (this.sujoFaisca) { this.faiscaGeo.attributes.position.needsUpdate = true; this.faiscaGeo.attributes.aTipo.needsUpdate = true; this.sujoFaisca = false }
+    if (vf || this.vivoFaisca) this.faiscaGeo.attributes.aT.needsUpdate = true
+    this.vivoFaisca = vf
     const n = Math.min(this.nTiro, MAX_TIROS)
     const c = this.tiroCor
+    let vt = false
     for (let i = 0; i < n; i++) {
       if (this.tiroT[i] >= 1) continue
+      vt = true
       this.tiroT[i] = Math.min(1, this.tiroT[i] + dt * 3.5)
       const v = 1 - this.tiroT[i]
       c[i * 6] = v; c[i * 6 + 1] = v * 0.9; c[i * 6 + 2] = v * 0.5
       c[i * 6 + 3] = v; c[i * 6 + 4] = v * 0.9; c[i * 6 + 5] = v * 0.5
     }
     const g = this.tiros.geometry
-    g.setDrawRange(0, n * 2)
-    g.attributes.position.needsUpdate = true
-    g.attributes.color.needsUpdate = true
+    g.setDrawRange(0, vt ? n * 2 : 0)
+    if (this.sujoTiro) { g.attributes.position.needsUpdate = true; this.sujoTiro = false }
+    if (vt || this.vivoTiro) g.attributes.color.needsUpdate = true
+    this.vivoTiro = vt
     const ne = Math.min(this.nExpl, MAX_EXPL)
-    for (let i = 0; i < ne; i++) if (this.explT[i] < 1) this.explT[i] = Math.min(1, this.explT[i] + dt * 1.4)
-    this.explGeo.setDrawRange(0, ne)
-    this.explGeo.attributes.position.needsUpdate = true
-    this.explGeo.attributes.aR.needsUpdate = true
-    this.explGeo.attributes.aT.needsUpdate = true
+    let ve = false
+    for (let i = 0; i < ne; i++) if (this.explT[i] < 1) { this.explT[i] = Math.min(1, this.explT[i] + dt * 1.4); ve = true }
+    this.explGeo.setDrawRange(0, ve ? ne : 0)
+    if (this.sujoExpl) { this.explGeo.attributes.position.needsUpdate = true; this.explGeo.attributes.aR.needsUpdate = true; this.sujoExpl = false }
+    if (ve || this.vivoExpl) this.explGeo.attributes.aT.needsUpdate = true
+    this.vivoExpl = ve
     this.explMat.uniforms.uEscala.value = escala
   }
 
@@ -169,7 +188,7 @@ export class Efeitos {
       if (!this.varreduras[nd]) {
         const pts: THREE.Vector3[] = []
         for (let q = 0; q < 48; q++) { const a = (q / 48) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * DRONE.raio, 0, Math.sin(a) * DRONE.raio)) }
-        this.varreduras[nd] = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x7ef0ff, transparent: true, opacity: 0.6 }))
+        this.varreduras[nd] = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.6 }))
         this.aeronaves.add(this.varreduras[nd])
       }
       const r = this.varreduras[nd++]

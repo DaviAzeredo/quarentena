@@ -198,13 +198,27 @@ export const PESO_ZUMBI = [16, 16 * 6, 16 + 8, 16 * 2]
  * drone, visto desde `desde`), como comum; a horda le a verdade.
  */
 export function medirInfluencia(m: Mundo, st: Setores, inf: Influencia, rec: Reconhecimento | null = null, desde = 0): void {
-  const e = m.e, g = m.grade
+  zerarInfluencia(inf)
+  somarEntidades(m, st, inf, rec, 0, m.e.hi)
+  fecharInfluencia(m, st, inf, rec, desde)
+}
+
+/** comeco de uma medida fatiada (zera tudo) */
+export function zerarInfluencia(inf: Influencia): void {
   inf.esq = []
   inf.zum.fill(0); inf.civ.fill(0); inf.mor.fill(0); inf.fogoDia.fill(0); inf.fogoNoite.fill(0); inf.sold.fill(0); inf.luz.fill(0)
   for (const f of inf.mortes) f.fill(0)
   for (const f of inf.mordidas) f.fill(0)
+}
+
+/**
+ * soma as entidades dos slots [i0, i1). Com 200 mil o setor de cada uma (duas faltas de cache no mapa
+ * de 6,7 milhoes de celulas) custava 30 ms num passo: o comandante da horda mede em fatias
+ */
+export function somarEntidades(m: Mundo, st: Setores, inf: Influencia, rec: Reconhecimento | null, i0: number, i1: number): void {
+  const e = m.e, g = m.grade
   const portaSetor = (p: number) => { const pr = g.predios[p]; return pr.portas.length ? st.setor(pr.portas[0]) : -1 }
-  for (let i = 0; i < e.hi; i++) {
+  for (let i = i0; i < i1; i++) {
     const t = e.tipo[i]
     if (t !== T_ZUMBI && t !== T_CIVIL && t !== T_SOLDADO) continue
     const s = e.camada[i] >= 0 ? portaSetor(e.camada[i]) : st.setor(m.celDe[i] >= 0 ? m.celDe[i] : g.cel(e.x[i], e.y[i]))
@@ -213,6 +227,12 @@ export function medirInfluencia(m: Mundo, st: Setores, inf: Influencia, rec: Rec
     else if (t === T_CIVIL) inf.civ[s] += 16
     else if (e.camada[i] >= 0) inf.sold[s] += 16
   }
+}
+
+/** fim da medida: moradores, catalogo, fogo dos postos, luzes e letalidade aprendida */
+export function fecharInfluencia(m: Mundo, st: Setores, inf: Influencia, rec: Reconhecimento | null = null, desde = 0): void {
+  const e = m.e, g = m.grade
+  const portaSetor = (p: number) => { const pr = g.predios[p]; return pr.portas.length ? st.setor(pr.portas[0]) : -1 }
   for (let p = 0; p < g.predios.length; p++) if (m.moradores[p] > 0) { const s = portaSetor(p); if (s >= 0) inf.mor[s] += m.moradores[p] * 16 }
   if (rec) for (let p = 0; p < g.predios.length; p++) { const k = rec.conhecidos(p, desde); if (k > 0) { const s = portaSetor(p); if (s >= 0) inf.zum[s] += k * PESO_ZUMBI[0] } }
   // fogo: abates de comum por 10 s = soldados x cadencia x acerto x dano/hp x 10 (x16), no alcance do posto

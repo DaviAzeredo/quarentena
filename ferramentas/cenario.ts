@@ -8,7 +8,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { Simulacao } from '../src/nucleo/sim.ts'
-import { TIME_EXERCITO } from '../src/nucleo/mundo.ts'
+import { TIME_EXERCITO, TIME_ZUMBI } from '../src/nucleo/mundo.ts'
 import { C_CALMO, C_HOLD, C_PANICO, C_SALVO, GUARNICOES, T_CIVIL, T_SOLDADO, T_ZUMBI, MUTACOES } from '../src/nucleo/constantes.ts'
 import { NOMES_MODO } from '../src/nucleo/esquadroes.ts'
 import { luzDoDia } from '../src/nucleo/armadilhas.ts'
@@ -22,7 +22,8 @@ const semente = Number(process.argv[6] ?? 7)
 const mapa = JSON.parse(readFileSync(new URL(`../public/mapas/${nomeMapa}.json`, import.meta.url), 'utf8'))
 // IA=0: exercito humano parado (sem defesa da IA); POSTOS=foco: sniper, morteiro e torreta nos predios altos perto do 1o foco
 const semIA = process.env.IA === '0', postosNoFoco = process.env.POSTOS === 'foco'
-const s = new Simulacao(mapa, { semente, populacao: pop, jogadores: [{ time: TIME_EXERCITO, humano: semIA }], zumbisPorFoco: 10, aprender: process.env.APRENDER !== '0' })
+// HORDA_IA=1: a horda e um jogador da IA (colonias e poderes, iaHorda.ts), como na partida solo do exercito
+const s = new Simulacao(mapa, { semente, populacao: pop, jogadores: process.env.HORDA_IA === '1' ? [{ time: TIME_EXERCITO, humano: semIA }, { time: TIME_ZUMBI, humano: false }] : [{ time: TIME_EXERCITO, humano: semIA }], zumbisPorFoco: 10, aprender: process.env.APRENDER !== '0' })
 const m = s.m, e = m.e
 m.jogadores[0].dinheiro += 3000 * nEsq
 const z0 = m.zonas[0]
@@ -105,9 +106,10 @@ function relatorio(): void {
   }
 }
 const resumo = process.env.RESUMO === '1'
+let tTotal = 0, tMax = 0
 const total = Math.round(segundos / 0.4)
 for (let k = 1; k <= total; k++) {
-  const a = performance.now(); s.passoMundo(); tPassos += performance.now() - a; nPassos++
+  const a = performance.now(); s.passoMundo(); const dt = performance.now() - a; tPassos += dt; nPassos++; tTotal += dt; if (dt > tMax) tMax = dt
   m.eventos.length = 0; m.mensagens.length = 0
   if (k % 75 === 0 && !resumo) { relatorio(); tPassos = 0; nPassos = 0 }
   if (m.fase !== 1) { console.log('FIM:', m.resultado?.motivo); break }
@@ -120,5 +122,7 @@ for (let k = 1; k <= total; k++) {
   let baiacus = 0
   for (let i = 0; i < e.hi; i++) if (e.tipo[i] === T_ZUMBI && e.sub[i] === 1) baiacus++
   console.log(`RESUMO ${nomeMapa} s${semente} postos(tiros/abates) ${postos} | colateral ${m.mortosColateral} | baiacus vivos ${baiacus}`)
+  const hz = m.jogadores.find((j) => j.time === TIME_ZUMBI)
+  console.log(`RESUMO ${nomeMapa} s${semente} colonias ${m.coloniasH.map((c) => c.tipo).join(',') || '-'} ninhos ${m.ninhos.length} mutacoes IA ${hz ? hz.mutacoes : '-'} armadilhas ${m.armadilhasH.map((a) => a.tipo).join(',') || '-'} biomassa IA ${hz ? Math.floor(hz.biomassa) : '-'} | passo medio total ${(tTotal / Math.max(1, total)).toFixed(1)} ms max ${tMax.toFixed(0)} ms`)
   console.log(`RESUMO ${nomeMapa} s${semente} t${segundos}: infectados ${m.infectados} rua ${inf.rua} panicoRua ${inf.panicoRua} dentro ${inf.dentro} | salvos ${salvos} | abatidos ${m.zumbisMortos} | soldadosPerdidos ${m.soldadosPerdidos} | zumbis ${m.nZumbis} (rua ${zr}) | passo ${(tPassos / Math.max(1, nPassos)).toFixed(1)} ms`)
 }

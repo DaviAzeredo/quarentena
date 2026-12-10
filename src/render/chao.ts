@@ -71,7 +71,7 @@ export function criarChao(mapa: MapaCompacto, grade: Grade, celular: boolean): T
   for (const p of mapa.areia ?? []) { caminho(p); g.fillStyle = '#b9a47c'; g.fill() }
   for (const p of mapa.verde ?? []) {
     caminho(p)
-    g.fillStyle = '#3a4f2c'; g.fill()
+    g.fillStyle = '#3d4a33'; g.fill() // verde levemente dessaturado (o tema e frio; o verde vivo brigava com o ciano)
     g.strokeStyle = 'rgba(20,30,15,0.5)'; g.lineWidth = 1; g.stroke()
   }
 

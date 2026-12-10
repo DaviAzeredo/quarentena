@@ -1,3 +1,4 @@
+import { NO_ARMADILHA, liberado } from './arvore.ts'
 import {
   A_C4, A_ESPINHOS, ATRASO_ESPINHOS, DRONE, A_HOLOFOTE, A_MINAS, ARMADILHAS, C4, CEL, CICLO, DT, G_AGUA, G_LIVRE, HP_PONTE, MINA,
   SINALIZADOR, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI, U_NOITE, VISAO_NOITE,
@@ -57,6 +58,7 @@ export function criarArmadilha(m: Mundo, j: number, tipo: number, x: number, y: 
   if (!exercito(m, j)) return false
   const st = ARMADILHAS[tipo]
   if (!st) return false
+  if (!liberado(m, j, NO_ARMADILHA[tipo] ?? -1)) { m.msg(j, st.nome + ': libere na árvore'); return false }
   const g = m.grade
   const c0 = m.celulaLivrePerto(x, y, (cc) => g.tipo[cc] === G_LIVRE && m.armDe[cc] < 0, 3)
   if (c0 < 0) { m.msg(j, st.nome + ': toque na rua livre'); return false }

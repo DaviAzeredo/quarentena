@@ -241,16 +241,16 @@ describe('exercito da IA aprende o adversario e a noite', () => {
 })
 
 describe('partida longa', () => {
-  it('dura 60 min: aos 30 min com surto ainda segue, aos 60 termina por tempo', () => {
-    expect(DURACAO_MAX_S).toBe(3600)
+  it('dura 2 h: aos 60 min com surto ainda segue, aos 120 termina por tempo', () => {
+    expect(DURACAO_MAX_S).toBe(7200)
     const s = sim(mapa()), m = s.m
     for (let k = 0; k < 50; k++) parado(s, 300 + k, 300)
     m.e.criar(T_CIVIL, 580, 580)
     m.contarPopulacao()
-    m.passo = 1800 * PASSOS_POR_S
+    m.passo = 3600 * PASSOS_POR_S
     s.checarFim()
     expect(m.fase).toBe(FASE_COMBATE)
-    m.passo = 3600 * PASSOS_POR_S
+    m.passo = 7200 * PASSOS_POR_S
     s.checarFim()
     expect(m.fase).toBe(FASE_FIM)
     expect(m.resultado?.motivo).toContain('Tempo esgotado')

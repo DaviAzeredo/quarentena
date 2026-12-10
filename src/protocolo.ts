@@ -15,6 +15,8 @@ export interface Quadro {
   n: number
   pos: Int16Array // x*4, y*4, z*4
   cor: Uint8Array
+  /** ordem espacial: origem[slot] = slot de quem esta ali no quadro anterior (so quando mudou) */
+  origem?: Int32Array
   eventos: Float32Array
   hud: Hud
   estruturas: EstruturasSnapshot | null

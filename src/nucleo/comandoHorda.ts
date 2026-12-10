@@ -1,6 +1,6 @@
-import { CEL, M_ESTALADOR, T_CIVIL, T_ZUMBI } from './constantes.ts'
+import { CEL, E_HOSPITAL, M_ESTALADOR, T_CIVIL, T_ZUMBI } from './constantes.ts'
 import { CampoGrosso } from './grosso.ts'
-import { Setores, medirInfluencia } from './setores.ts'
+import { Setores, fecharInfluencia, somarEntidades, zerarInfluencia } from './setores.ts'
 import { INF32, distSetores, rolar, type Ordem, type Resultado } from './guerra.ts'
 import { NOITE } from './aprendizado.ts'
 import { PASSA_ZUMBI, TIME_EXERCITO, type Mundo } from './mundo.ts'
@@ -19,6 +19,10 @@ import { PASSA_ZUMBI, TIME_EXERCITO, type Mundo } from './mundo.ts'
  */
 
 const CICLO = 50 // passos (20 s)
+/** passos da medida fatiada da influencia (antes do plano) */
+const FATIAS = 4
+/** passos em que o campo de uma ordem fica pronto (mapa todo: ~1 milhao de nos) */
+const JANELA_ORDEM = 8
 const RODADAS = 9 // 90 s de jogo de guerra
 const MAX_FRENTES = 4
 /** o plano so vale se ganhar do "nada" por isto (x16 mordidas equivalentes) */
@@ -29,6 +33,11 @@ export const MIN_HORDA = 16 * 150
 const MASSA_REUNIAO = 10
 const TEMPO_REUNIAO = 100 // passos (40 s)
 const TEMPO_ATAQUE = 150 // passos (60 s)
+/**
+ * predio especial do exercito vale como frente: o jogo de guerra so conta mordidas, entao derrubar a
+ * base ou o hospital ganha este bonus por peso (hospital pesquisando 3, pronto 1; base 2), em x16
+ */
+const BONUS_ESPECIAL = 16 * 24
 
 type Fase = 'livre' | 'reunir' | 'atacar' | 'esperarNoite'
 interface Plano { nome: string; principal: number; finta: number; noite: boolean; nota: number; feito: boolean; reuniao: number; setoresP: Uint8Array; setoresF: Uint8Array | null }
@@ -66,29 +75,44 @@ export class ComandoHorda {
     this.distCiv = new Int32Array(st.n)
   }
 
+  /** campos por slot de entidade (a ordem espacial troca os slots) */
+  porEntidade(): { [i: number]: number }[] { return [this.ordemZ, this.genZ] }
+
   /** um passo: planejar (fatiado) e conduzir as fases da onda */
   passo(m: Mundo): void {
     const f = m.passo % CICLO
-    if (f === 11 && this.fila.length === 0 && (this.fase === 'livre')) this.iniciarPlano(m)
+    // a medida da influencia vai em FATIAS passos antes do plano (no passo 11 do ciclo)
+    const f0 = 11 - FATIAS
+    if (f === f0 && this.fila.length === 0 && this.fase === 'livre') { zerarInfluencia(this.inf); this.medindo = m.e.hi }
+    if (this.medindo > 0 && f >= f0 && f < 11) {
+      const k = f - f0, tam = Math.ceil(this.medindo / FATIAS)
+      somarEntidades(m, this.st, this.inf, null, k * tam, Math.min(this.medindo, (k + 1) * tam))
+    }
+    if (f === 11 && this.medindo > 0) { this.medindo = 0; if (this.fila.length === 0 && this.fase === 'livre') this.iniciarPlano(m) }
     else if (this.fila.length) this.avaliarUm(m)
     this.conduzir(m)
-    for (let k = 0; k < 2; k++) if (this.campos[k].calculando) this.campos[k].avancar(this.campos[k].orcamentoPara(4, 20000))
+    for (let k = 0; k < 2; k++) if (this.campos[k].calculando) this.campos[k].avancar(this.campos[k].orcamentoPara(JANELA_ORDEM, 20000))
   }
 
   // ---------- planejamento ----------
+  /** slots medidos (o hi do comeco da medida); 0 = sem medida em curso */
+  private medindo = 0
   private iniciarPlano(m: Mundo): void {
     const st = this.st, inf = this.inf
-    medirInfluencia(m, st, inf)
+    fecharInfluencia(m, st, inf)
     let totalZ = 0
     for (let s = 0; s < this.n; s++) totalZ += inf.zum[s]
     if (totalZ < MIN_HORDA) return
-    // frentes: setores de mais civis e moradores, separados por 3 setores
+    // frentes: predios especiais do exercito primeiro (por peso), depois setores de mais civis e
+    // moradores, separados por 3 setores
+    this.especiais = pesosEspeciais(m, st)
     const valor = (s: number) => inf.civ[s] + (inf.mor[s] >> 2)
     const ordem: number[] = []
     for (let s = 0; s < this.n; s++) if (st.area[s] && valor(s) > 16 * 8) ordem.push(s)
     ordem.sort((a, b) => valor(b) - valor(a) || a - b)
+    const esp = [...this.especiais.keys()].sort((a, b) => this.especiais.get(b)! - this.especiais.get(a)! || a - b)
     const frentes: number[] = []
-    for (const s of ordem) {
+    for (const s of [...esp, ...ordem]) {
       if (frentes.some((o) => Math.abs(st.cx[o] - st.cx[s]) < 300 && Math.abs(st.cy[o] - st.cy[s]) < 300)) continue
       frentes.push(s)
       if (frentes.length >= MAX_FRENTES) break
@@ -116,6 +140,8 @@ export class ComandoHorda {
   }
   private dists: Int32Array[] = []
   private frentes: number[] = []
+  /** setor -> peso dos especiais do exercito nele (refeito a cada plano) */
+  private especiais = new Map<number, number>()
 
   private avaliarUm(m: Mundo): void {
     const st = this.st
@@ -130,7 +156,7 @@ export class ComandoHorda {
       const ordens: Ordem[] = [{ dist: this.dists[ki], setores: p.setoresP }]
       if (kf >= 0 && p.setoresF) ordens.push({ dist: this.dists[kf], setores: p.setoresF })
       const r = rolar({ st, inf: this.inf, noite: p.noite, ordens, distCiv: this.distCiv, semPonte: null, destinoEsq: null, rodadas: RODADAS, fluxo: 'gotas' })
-      p.nota = nota(r)
+      p.nota = nota(r) + BONUS_ESPECIAL * (this.especiais.get(p.principal) ?? 0)
       // esperar a noite custa o tempo de espera (o dia perdido): desconto de 1/4
       if (p.nome.startsWith('noite')) p.nota = Math.floor((p.nota * 3) / 4)
       p.feito = true
@@ -206,9 +232,11 @@ export class ComandoHorda {
     this.uivar(m, p.principal, 'Uivos')
   }
 
-  /** alvos da ordem: civis na rua do setor (ate 48) ou a celula dele */
+  /** alvos da ordem: as portas dos especiais do setor, senao civis na rua dele (ate 48), senao a celula */
   private alvosDoSetor(m: Mundo, s: number): number[] {
     const e = m.e, out: number[] = []
+    for (const sp of m.especiais) if (m.timeDe(sp.dono) === TIME_EXERCITO) for (const c of m.grade.predios[sp.predio].portas) if (this.st.setor(c) === s) out.push(c)
+    if (out.length) return out
     for (let i = 0; i < e.hi && out.length < 48; i++) if (e.tipo[i] === T_CIVIL && e.camada[i] < 0 && m.celDe[i] >= 0 && this.st.setor(m.celDe[i]) === s) out.push(m.celDe[i])
     if (!out.length) out.push(this.st.cel[s])
     return out
@@ -216,8 +244,8 @@ export class ComandoHorda {
 
   private ordenar(m: Mundo, k: number, celulas: number[], espera: boolean): void {
     const F = Int32Array.from(celulas)
+    // so inicia: as fatias vao no passo() (aqui somava duas fatias no mesmo passo: 26 + 17 ms)
     this.campos[k].iniciar(F, null, F.length, 60000, null, null)
-    this.campos[k].avancar(this.campos[k].orcamentoPara(4, 20000))
     this.ativa[k] = true
     this.espera[k] = espera
     void m
@@ -252,8 +280,24 @@ export class ComandoHorda {
     const v = cg.valor(c)
     if (v >= 0xffff) return -1
     if (this.espera[k] && v <= 12) return -2
-    return cg.descer(m.grade.tipo, PASSA_ZUMBI, c)
+    // versaoFina: memoriza o passo por celula (sem ela cada zumbi da ordem relia os 8 vizinhos)
+    return cg.descer(m.grade.tipo, PASSA_ZUMBI, c, m.grade.versao)
   }
+}
+
+/** peso de cada setor com especial do exercito: hospital pesquisando 3 (pronto 1), base 2 */
+function pesosEspeciais(m: Mundo, st: Setores): Map<number, number> {
+  const out = new Map<number, number>()
+  for (const sp of m.especiais) {
+    if (m.timeDe(sp.dono) !== TIME_EXERCITO) continue
+    const pr = m.grade.predios[sp.predio]
+    if (!pr.portas.length) continue
+    const s = st.setor(pr.portas[0])
+    if (s < 0) continue
+    const peso = sp.tipo === E_HOSPITAL ? (m.jogadores[sp.dono]?.curaPronta ? 1 : 3) : 2
+    out.set(s, (out.get(s) ?? 0) + peso)
+  }
+  return out
 }
 
 /**

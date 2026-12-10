@@ -123,7 +123,7 @@ function chaoDoContexto(mapa: MapaCompacto, celular: boolean): THREE.Mesh {
     }
     k += n; molhado = !molhado
   }
-  g.fillStyle = '#26301f'
+  g.fillStyle = '#282f23'
   for (const p of cx.verde) { g.beginPath(); for (let q = 0; q < p.length; q += 2) q ? g.lineTo(X(p[q]), Y(p[q + 1])) : g.moveTo(X(p[q]), Y(p[q + 1])); g.closePath(); g.fill() }
   g.lineCap = 'round'; g.lineJoin = 'round'
   for (const r of cx.ruas) {

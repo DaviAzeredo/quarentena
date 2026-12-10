@@ -1,3 +1,5 @@
+import { G_METRALHADORA } from "./constantes.ts"
+import { ARV, NO_GUARNICAO, R1, liberado, temNo } from './arvore.ts'
 import { VALIDADE_INFO_S } from './reconhecimento.ts'
 import {
   C_SALVO, CEL, CUSTO, G_AGUA, HOLD, MELHORIAS, MURO_AVULSO, NIVEL, PRECO_PENTE, REEMBOLSO, U_ENGENHARIA, U_LOGISTICA, U_PENTES, G_LIVRE, G_MURO, G_PORTAO, G_PREDIO, GUARNICOES, HP, LIMITE, S_POSTO, S_SUBINDO, T_CIVIL, T_SOLDADO, T_ZUMBI,
@@ -8,7 +10,7 @@ import { Q_ABRIGANDO, andarDaVez, ehMovel, novoEsquadrao } from './esquadroes.ts
 import { interiorDe, posicionarNoNivel, soldadoEntra } from './predios.ts'
 import { escolherBorda, lugarNoPosto } from './postos.ts'
 
-function cobrar(m: Mundo, j: number, valor: number): boolean {
+export function cobrar(m: Mundo, j: number, valor: number): boolean {
   const jog = m.jogadores[j]
   if (!jog) return false
   if (jog.dinheiro < valor) { m.msg(j, 'Orcamento insuficiente (' + Math.ceil(valor) + ')'); return false }
@@ -31,7 +33,8 @@ export function criarZona(m: Mundo, j: number, pts: number[]): boolean {
   if (!exercito(m, j)) return false
   const g = m.grade, W = g.W, H = g.H
   if (pts.length < 6 || pts.length / 2 > LIMITE.verticesZona) { m.msg(j, 'Zona precisa de 3 a ' + LIMITE.verticesZona + ' pontos'); return false }
-  if (m.zonas.filter((z) => z.dono === j).length >= LIMITE.zonasPorJogador) { m.msg(j, 'Limite de ' + LIMITE.zonasPorJogador + ' zonas'); return false }
+  const limZ = LIMITE.zonasPorJogador + (temNo(m, j, R1) ? ARV.zonasExtra : 0)
+  if (m.zonas.filter((z) => z.dono === j).length >= limZ) { m.msg(j, 'Limite de ' + limZ + ' zonas'); return false }
   if (!poligonoSimples(pts)) { m.msg(j, 'Zona nao pode se cruzar'); return false }
   // 1) celulas cujo centro cai no poligono
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
@@ -84,7 +87,7 @@ export function criarZona(m: Mundo, j: number, pts: number[]): boolean {
   // dentro dos predios so vale o que o exercito sabe (soldado no andar ou drone): o desconhecido e risco
   for (const b of incluidos) if (m.rec.conhecidos(b, m.passo - m.emPassos(VALIDADE_INFO_S)) > 0) { m.msg(j, 'Ha zumbis dentro de um predio da area'); return false }
 
-  const custo = CUSTO.zonaBase + muro.length * CEL * CUSTO.muroPorM
+  const custo = CUSTO.zonaBase + Math.round(muro.length * CEL * CUSTO.muroPorM * fatorMuro(m, j))
   if (!cobrar(m, j, custo)) return false
 
   const zid = m.zonas.length
@@ -204,7 +207,7 @@ export function criarCorredor(m: Mundo, j: number, pts: number[]): boolean {
 export function criarBarricada(m: Mundo, j: number, p: number, nivel: number): boolean {
   if (!exercito(m, j)) return false
   const pr = m.grade.predios[p]
-  if (!pr) return false
+  if (!pr || m.desabado[p]) return false
   if (nivel < 0) {
     if (!pr.portas.length) { m.msg(j, 'Predio sem porta'); return false }
     const max = Math.round(HP.barricadaPorta * engenharia(m, j))
@@ -231,10 +234,15 @@ export function criarBarricada(m: Mundo, j: number, p: number, nivel: number): b
  * Guarnicao: na preparacao a tropa ja esta no andar. No combate ela desce do caminhao
  * na porta e sobe a escada ao vivo; so atira quando chega.
  */
+/** Engenharia de Campo (arvore R1): muro 15% mais barato */
+export function fatorMuro(m: Mundo, j: number): number { return temNo(m, j, R1) ? ARV.muroFator : 1 }
+
 export function criarGuarnicao(m: Mundo, j: number, p: number, tipo: number, nivel: number): boolean {
   if (!exercito(m, j)) return false
   const pr = m.grade.predios[p], st = GUARNICOES[tipo]
   if (!pr || !st) return false
+  if (m.desabado[p]) { m.msg(j, 'Prédio desabado'); return false }
+  if (!liberado(m, j, NO_GUARNICAO[tipo] ?? -1)) { m.msg(j, st.nome + ': libere na árvore'); return false }
   // sniper, morteiro e torreta sao postos fixos: sempre no teto
   if (!ehMovel(tipo)) nivel = pr.andares
   if (nivel < 0 || nivel > pr.andares) { m.msg(j, 'Andar invalido'); return false }
@@ -339,6 +347,8 @@ export function reembolsar(m: Mundo, j: number, id: number): boolean {
 export function reabastecer(m: Mundo, j: number, id: number): boolean {
   const gu = minha(m, j, id)
   if (!gu) return false
+  // Torreta da arvore: municao finita, sem recarga
+  if (gu.tipo === G_METRALHADORA && !m.jogadores[j].livre) { m.msg(j, 'Torreta automatizada não recarrega'); return false }
   const falta = pentesMax(m, gu) - gu.pentes
   if (falta <= 0) { m.msg(j, 'Pentes cheios'); return false }
   if (!cobrar(m, j, falta * precoPente(m, gu))) return false
@@ -376,8 +386,9 @@ export function criarMuro(m: Mundo, j: number, pts: number[]): boolean {
   if (!cels.length) { m.msg(j, 'Muro so na rua, fora de zona'); return false }
   const e = m.e
   for (const c of cels) for (let i = m.hash.cabeca[c]; i >= 0; i = m.hash.prox[i]) if (e.tipo[i] === T_ZUMBI) { m.msg(j, 'Ha zumbis no caminho do muro'); return false }
-  if (!cobrar(m, j, Math.ceil(comp) * MURO_AVULSO.porM)) return false
+  if (!cobrar(m, j, Math.ceil(Math.ceil(comp) * MURO_AVULSO.porM * fatorMuro(m, j)))) return false
   const hp = HP.muroSegmento * engenharia(m, j)
+  m.murosAvulsos.push({ pts: pts.slice(), dono: j })
   for (let k = 0; k < cels.length; k += 6) {
     const s: Segmento = { id: m.segmentos.length, zona: -1, dono: j, celulas: cels.slice(k, k + 6), hp, hpMax: hp, portao: false, rompido: false }
     m.segmentos.push(s)

@@ -1,8 +1,13 @@
-import { CEL, DT, FOGO_MORTEIRO, LANTERNA, G_ATIRADOR, G_METRALHADORA, G_MORTEIRO, G_MURO, G_PORTAO, GUARNICOES, M_BAIACU, M_ESTALADOR, NIVEL, S_POSTO, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI, U_DANO, Z_EMBOSCADA } from './constantes.ts'
+import { destruirArmadilhasH } from './armadilhasHorda.ts'
+import { alcanceDe } from './alcance.ts'
+import { ferirPredio } from './desabamento.ts'
+import { ARV, R1A1, R2, temNo } from './arvore.ts'
+import { CEL, DT, PODERES, FOGO_MORTEIRO, G_OBUS, LANTERNA, G_ATIRADOR, G_METRALHADORA, G_MORTEIRO, G_MURO, G_PORTAO, GUARNICOES, M_BAIACU, M_ESTALADOR, NIVEL, S_POSTO, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI, U_DANO, Z_EMBOSCADA } from './constantes.ts'
 import type { Mundo } from './mundo.ts'
 import { danificarSegmento } from './estruturas.ts'
 import { danificarPontes, iluminado, visaoSemLuz } from './armadilhas.ts'
 import { Q_ABRIGANDO, Q_RECUANDO } from './esquadroes.ts'
+import { naNevoa } from './poderes.ts'
 
 /** Evento para o render (nao entra na assinatura): 1 tiro, 2 explosao, 3 infeccao, 4 rompimento */
 export function eventoTiro(m: Mundo, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
@@ -13,7 +18,7 @@ export function eventoTiro(m: Mundo, x0: number, y0: number, z0: number, x1: num
  * Explosao na rua: tudo no raio morre ou sofre dano (civis inclusive: dano colateral).
  * estrutura > 0: dano em muro, portao, barricada de porta e em quem esta no teto.
  */
-export function explosao(m: Mundo, x: number, y: number, raio: number, dano: number, dono: number, estrutura: number): void {
+export function explosao(m: Mundo, x: number, y: number, raio: number, dano: number, dono: number, estrutura: number, desaba = false): void {
   const g = m.grade, W = g.W, H = g.H, e = m.e
   const r2 = raio * raio
   const c0x = Math.floor(x / CEL), c0y = Math.floor(y / CEL), rc = Math.ceil(raio / CEL)
@@ -43,6 +48,10 @@ export function explosao(m: Mundo, x: number, y: number, raio: number, dano: num
     }
   }
   if (pontes.length) danificarPontes(m, pontes, estrutura)
+  // vida dos predios atingidos (com Demolicao ou no ataque pesado, desabam a zero)
+  for (const p of predios) ferirPredio(m, p, estrutura, dono, desaba)
+  // casulo e bolsa da horda no raio: destruidos
+  if (m.armadilhasH.length) destruirArmadilhasH(m, x, y, raio)
   // teto dos predios atingidos
   for (const p of predios) {
     const a = m.ocInicio[p], b = m.ocInicio[p + 1], F = g.predios[p].andares
@@ -61,7 +70,7 @@ export function explosao(m: Mundo, x: number, y: number, raio: number, dano: num
 function procurarAlvo(m: Mundo, x: number, y: number, rMin: number, rMax: number, rVis = Infinity): number {
   // sem luz nenhuma (holofote, sinalizador ou drone) nao adianta procurar alem do que se ve
   if (rVis < rMax && !m.luzes.length && !m.aeronaves.some((a) => a.tipo === 'drone')) rMax = rVis
-  const vis2 = rVis * rVis
+  const vis2 = rVis * rVis, temNevoa = m.nevoas.length > 0, nev2 = PODERES.nevoa.tiro * PODERES.nevoa.tiro
   const g = m.grade, W = g.W, H = g.H, e = m.e, cab = m.hash.cabeca, prox = m.hash.prox
   const c0x = Math.floor(x / CEL), c0y = Math.floor(y / CEL), rc = Math.ceil(rMax / CEL)
   const max2 = rMax * rMax, min2 = rMin * rMin
@@ -78,6 +87,7 @@ function procurarAlvo(m: Mundo, x: number, y: number, rMin: number, rMax: number
         for (let i = cab[c]; i >= 0; i = prox[i]) {
           if (e.tipo[i] !== T_ZUMBI || escondido(m, i)) continue
           const ddx = e.x[i] - x, ddy = e.y[i] - y, d2 = ddx * ddx + ddy * ddy
+          if (temNevoa && d2 > nev2 && naNevoa(m, e.x[i], e.y[i])) continue
           if (d2 < dm && d2 <= max2 && d2 >= min2 && (d2 <= vis2 || iluminado(m, e.x[i], e.y[i]))) { dm = d2; melhor = i }
         }
       }
@@ -88,7 +98,7 @@ function procurarAlvo(m: Mundo, x: number, y: number, rMin: number, rMax: number
 }
 
 /** estalador na emboscada que ninguem achou ainda: invisivel para a tropa (nao se atira no que nao se ve) */
-function escondido(m: Mundo, i: number): boolean {
+export function escondido(m: Mundo, i: number): boolean {
   return m.e.sub[i] === M_ESTALADOR && m.e.estado[i] === Z_EMBOSCADA && m.e.folego[i] === 0
 }
 
@@ -100,11 +110,38 @@ export const PESO_SNIPER = [1, 25, 4, 9] // comum, baiacu, corredor, estalador r
  * - sniper: menor distancia^2 / peso -> baiacu, estalador revelado e corredor antes do comum
  * - morteiro: o zumbi no bloco de 12 m mais cheio, sem civil nem soldado no raio da granada
  */
+/**
+ * Obus: o bloco de 12 m mais cheio de zumbis na rua do mapa inteiro (fora da zona cega), sem civil
+ * nem soldado no raio. De dia o teto e a rua sao vistos do alto; a noite so o que esta iluminado.
+ */
+function alvoObus(m: Mundo, x: number, y: number, rMin: number, area: number, noite: boolean): number {
+  const g = m.grade, W = g.W, e = m.e, cab = m.hash.cabeca, prox = m.hash.prox
+  const dens = m.densidadeZumbis(), bw = Math.ceil(W / 4), bh = Math.ceil(g.H / 4), min2 = rMin * rMin
+  let melhor = -1, nota = 2
+  for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+    const d = dens[by * bw + bx]
+    if (d < nota) continue
+    const px = (bx * 4 + 2) * CEL - x, py = (by * 4 + 2) * CEL - y
+    if (px * px + py * py < min2) continue
+    // um zumbi visivel do bloco
+    let z = -1
+    for (let cy = by * 4; cy < by * 4 + 4 && z < 0; cy++) for (let cx = bx * 4; cx < bx * 4 + 4 && z < 0; cx++) {
+      if (cx >= W || cy >= g.H) continue
+      for (let i = cab[cy * W + cx]; i >= 0; i = prox[i]) if (e.tipo[i] === T_ZUMBI && !escondido(m, i) && !(m.nevoas.length && naNevoa(m, e.x[i], e.y[i]))) { z = i; break }
+    }
+    if (z < 0 || (noite && !iluminado(m, e.x[z], e.y[z])) || gentePerto(m, e.x[z], e.y[z], area)) continue
+    nota = d + 1; melhor = z
+  }
+  return melhor
+}
+
 function alvoDoPosto(m: Mundo, tipo: number, x: number, y: number, rMin: number, rMax: number, rVis: number, area: number): number {
+  if (tipo === G_OBUS) return alvoObus(m, x, y, rMin, area, rVis < rMax)
   if (rVis < rMax && !m.luzes.length && !m.aeronaves.some((a) => a.tipo === 'drone')) rMax = rVis
   const g = m.grade, W = g.W, H = g.H, e = m.e, cab = m.hash.cabeca, prox = m.hash.prox
   const c0x = Math.floor(x / CEL), c0y = Math.floor(y / CEL), rc = Math.ceil(rMax / CEL)
   const max2 = rMax * rMax, min2 = rMin * rMin, vis2 = rVis * rVis
+  const temNevoa = m.nevoas.length > 0, nev2 = PODERES.nevoa.tiro * PODERES.nevoa.tiro
   const dens = tipo === G_MORTEIRO ? m.densidadeZumbis() : null, bw = Math.ceil(W / 4)
   let melhor = -1, nota = Infinity
   for (let cy = Math.max(0, c0y - rc); cy <= Math.min(H - 1, c0y + rc); cy++)
@@ -115,6 +152,7 @@ function alvoDoPosto(m: Mundo, tipo: number, x: number, y: number, rMin: number,
         if (e.tipo[i] !== T_ZUMBI || escondido(m, i)) continue
         const dx = e.x[i] - x, dy = e.y[i] - y, d2 = dx * dx + dy * dy
         if (d2 > max2 || d2 < min2) continue
+        if (temNevoa && d2 > nev2 && naNevoa(m, e.x[i], e.y[i])) continue
         // nota menor e melhor
         const v = dens ? -dens[(cy >> 2) * bw + (cx >> 2)] * 1e7 + d2 : d2 / PESO_SNIPER[e.sub[i]]
         if (v >= nota) continue
@@ -127,7 +165,7 @@ function alvoDoPosto(m: Mundo, tipo: number, x: number, y: number, rMin: number,
 }
 
 /** civil ou soldado na rua no raio da explosao */
-function gentePerto(m: Mundo, x: number, y: number, r: number): boolean {
+export function gentePerto(m: Mundo, x: number, y: number, r: number): boolean {
   const g = m.grade, W = g.W, H = g.H, e = m.e, cab = m.hashAlvo.cabeca, prox = m.hashAlvo.prox
   const c0x = Math.floor(x / CEL), c0y = Math.floor(y / CEL), rc = Math.ceil(r / CEL), r2 = r * r
   for (let cy = Math.max(0, c0y - rc); cy <= Math.min(H - 1, c0y + rc); cy++)
@@ -160,7 +198,7 @@ export function passoCombate(m: Mundo): void {
   const e = m.e, g = m.grade, rng = m.rng
   for (const gu of m.guarnicoes) {
     if (!gu.ativa) continue
-    const st = GUARNICOES[gu.tipo]
+    const st = gu.apc ? GUARNICOES[G_METRALHADORA] : GUARNICOES[gu.tipo]
     const pr = gu.predio >= 0 ? g.predios[gu.predio] : null
     // municao infinita: predio (ou o esquadrao, na rua) dentro de zona segura
     const emZona = pr ? g.zona[g.cel(pr.cx, pr.cy)] > 0 : g.zona[g.cel(gu.ax, gu.ay)] > 0
@@ -201,14 +239,14 @@ export function passoCombate(m: Mundo): void {
       let alvo = ameacaInterna(m, i)
       let interno = alvo >= 0
       if (!interno && postado) {
-        const z = e.z[i] + 1.5
-        const alc = (st.alcanceBase + st.alcancePorM * z) * NIVEL.alcance[nv]
+        const alc = alcanceDe(gu.tipo, e.z[i], gu.nivel, gu.predio >= 0 && temNo(m, gu.dono, R1A1) ? m.grade.predios[gu.predio].area : 0)
         const mi = e.mira[i]
-        const vis = visao < 1 ? Math.max(alc * visao, LANTERNA) : Infinity
+        // Visao Noturna (arvore R2): 40% mais longe no escuro
+        const vis = visao < 1 ? Math.max(alc * visao * (temNo(m, gu.dono, R2) ? ARV.visaoNoturna : 1), LANTERNA) : Infinity
         // sniper e morteiro escolhem de novo a cada tiro (prioridade e aglomerado mudam; o sniper so
         // segura um baiacu); torreta e infantaria seguram a mira, mas a torreta revarre a cada 4 passos
         // (pega quem chegou mais perto)
-        const posto = gu.tipo === G_ATIRADOR || gu.tipo === G_MORTEIRO
+        const posto = gu.tipo === G_ATIRADOR || gu.tipo === G_MORTEIRO || gu.tipo === G_OBUS
         const segura = gu.tipo === G_ATIRADOR && mi >= 0 && e.tipo[mi] === T_ZUMBI && e.sub[mi] === M_BAIACU && e.camada[mi] < 0
         let varreu = false
         if (posto && !segura) { alvo = alvoDoPosto(m, gu.tipo, e.x[i], e.y[i], st.alcanceMin, alc, vis, st.area); varreu = true }
@@ -220,7 +258,8 @@ export function passoCombate(m: Mundo): void {
         // a noite so enxerga parte do alcance, menos onde ha luz
         if (alvo < 0 && !varreu) alvo = posto ? alvoDoPosto(m, gu.tipo, e.x[i], e.y[i], st.alcanceMin, alc, vis, st.area) : procurarAlvo(m, e.x[i], e.y[i], st.alcanceMin, alc, vis)
       }
-      if (alvo < 0) { e.timer[i] = 2; e.mira[i] = -1; e.passo[i] = 1; continue }
+      // obus sem alvo: a busca varre o mapa inteiro (blocos de 12 m); espera 4 s para tentar de novo
+      if (alvo < 0) { e.timer[i] = gu.tipo === G_OBUS ? 10 : 2; e.mira[i] = -1; e.passo[i] = 1; continue }
       e.mira[i] = alvo
       let tiros = Math.min(Math.floor(e.passo[i]), gu.municao)
       e.passo[i] -= tiros
@@ -228,7 +267,7 @@ export function passoCombate(m: Mundo): void {
       gu.municao--; gu.tiros++
       eventoTiro(m, e.x[i], e.y[i], e.z[i] + 1.2, e.x[alvo], e.y[alvo], e.z[alvo] + 0.8)
       if (st.area > 0 && !interno) {
-        m.granadas.push({ x: e.x[alvo], y: e.y[alvo], t: m.passo + m.emPassos(2), dano, raio: st.area, dono: gu.dono, estrutura: 0, de: gu })
+        m.granadas.push({ x: e.x[alvo], y: e.y[alvo], t: m.passo + m.emPassos(gu.tipo === G_OBUS ? 4 : 2), dano, raio: st.area, dono: gu.dono, estrutura: 0, de: gu })
       } else if (rng.f() < (interno ? Math.min(0.95, st.acerto + 0.3) : visao < 1 && !iluminado(m, e.x[alvo], e.y[alvo]) ? st.acerto * visao : st.acerto)) {
         // a noite, fora da luz (holofote, sinalizador, drone), so a lanterna: a mira erra mais
         m.ferir(alvo, dano, gu.dono)

@@ -1,18 +1,30 @@
-import { ARMADILHAS, C_ABRIGADO, C_CALMO, C_HOLD, C_PANICO, C_SALVO, CEL, DT, GUARNICOES, M_ESTALADOR, NIVEL, OCULTO_EXERCITO, PASSOS_POR_S, PE_DIREITO, RENDA, U_DANO, Z_EMBOSCADA, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI } from './constantes.ts'
+import { alcanceDe } from './alcance.ts'
+import { criarNavio, passoNavios } from './navio.ts'
+import { criarEspecial, passoEspeciais } from './especiais.ts'
+import { passoOperacoes, usarHabilidade } from './operacoes.ts'
+import { predioHpMax } from './desabamento.ts'
+import { aplicarArvore, cargas, temNo, R1A1, SP_MAX } from './arvore.ts'
+import { cadaColonia, criarColonia, evoluirColonia, geradoresVivos, passoColonias, passoDaLeva, precoEvoluir, removerColonia } from './colonias.ts'
+import { criarArmadilhaH, detonarH, passoArmadilhasH } from './armadilhasHorda.ts'
+import { passoEstouros } from './mutantes.ts'
+import { COR_MUTACAO, ARMADILHAS, META_SEGUROS, C_ABRIGADO, C_CALMO, C_HOLD, C_PANICO, C_SALVO, CEL, DT, GUARNICOES, M_ESTALADOR, NIVEL, OCULTO_EXERCITO, PASSOS_POR_S, PE_DIREITO, RENDA, U_DANO, Z_EMBOSCADA, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI } from './constantes.ts'
 import { atualizarCampos, sincronizarGrossa } from './campos.ts'
+import { ORDEM, ordenarZumbis } from './ordem.ts'
+import { acido, despertar, esporos, frenesi, naNevoa, nevoa, ninho, passoPoderes } from './poderes.ts'
 import { passoCivis } from './civis.ts'
 import { passoZumbis } from './zumbis.ts'
 import { criarEsquadrao, moverEsquadrao, passoEsquadroes } from './esquadroes.ts'
 import { passoInteriores } from './predios.ts'
 import { passoCombate } from './combate.ts'
 import { passoApoio, pedirBombardeio, pedirDrone, pedirHelicoptero, pedirResgate } from './apoio.ts'
-import { grito, marcaDeHorda, marcarFoco, mutar, novoFoco, passoHorda, revelarEmboscadas, soltarFocos } from './horda.ts'
+import { grito, marcaDeHorda, marcarFoco, mutar, novoFoco, passoHorda, renascerNosFocos, revelarEmboscadas, soltarFocos } from './horda.ts'
 import {
   comprarMelhoria, criarBarricada, criarCorredor, criarGuarnicao, criarHold, criarMuro, criarPortao, criarZona, ordemDeFogo,
   pentesMax, precoNivel, precoPente, reabastecer, reembolsar, subirNivel, valorReembolso,
 } from './estruturas.ts'
 import { celulasPontesCaidas, criarArmadilha, desmontar, detonar, luzDoDia, passoArmadilhas, sinalizador } from './armadilhas.ts'
 import { iaDefesaPreparar, iaDefesaPasso } from './iaDefesa.ts'
+import { iaHordaPasso } from './iaHorda.ts'
 import { moradoresNaZona, passoMoradores, totalMoradores } from './moradores.ts'
 import { FASE_COMBATE, FASE_FIM, FASE_PREP, Mundo, TIME_EXERCITO, TIME_ZUMBI, type ConfigPartida } from './mundo.ts'
 import type { MapaCompacto } from './mapa.ts'
@@ -23,17 +35,33 @@ export interface Comando { j: number; k: string; a: number[] }
 
 const VELOCIDADES = [0, 1, 2, 4, 8]
 /** 60 min: tres noites (a primeira ensina, as outras duas usam o que se aprendeu) */
-export const DURACAO_MAX_S = 3600
+/** partida de 2 h (ordem do dono, 2026-12-05): da tempo de a contaminacao chegar a 100% */
+export const DURACAO_MAX_S = 7200
 
 export interface EstruturasSnapshot {
   versao: number
   zonas: { id: number; dono: number; pts: number[]; celulas: number[]; rompida: boolean }[]
   segmentos: { celulas: number[]; portao: boolean; zona: number }[]
+  /** traco dos muros avulsos (o das zonas e o poligono da zona) */
+  tracos: { pts: number[]; dono: number }[]
+  navios: { id: number; dono: number; x: number; y: number }[]
+  /** predios que vieram abaixo e as celulas de escombro em volta */
+  especiais: { predio: number; tipo: number; dono: number }[]
+  /** celulas em chamas (incendiario) */
+  fogo: number[]
+  desabados: number[]
+  escombros: number[]
   guarnicoes: { id: number; predio: number; andar: number; tipo: number; dono: number; ativa: boolean; movel: boolean; nivel: number; bx: number; by: number }[]
   holds: { x: number; y: number; rExt: number; rInt: number; dono: number }[]
   corredores: { pts: number[]; dono: number }[]
   focos: { x: number; y: number; dono: number; oculto: boolean }[]
   marcas: { x: number; y: number; dono: number }[]
+  nevoas: { x: number; y: number; r: number; dono: number }[]
+  ninhos: { predio: number; dono: number }[]
+  /** colonias da horda; `vista` = false: so a horda ve (estaladores escondidos) */
+  colonias: { predio: number; tipo: number; dono: number; filha: boolean; vista: boolean; nivel: number }[]
+  /** armadilhas da horda; `vista` = false: so a horda ve (casulo e bolsa escondidos) */
+  armadilhasH: { id: number; tipo: number; dono: number; x: number; y: number; vista: boolean }[]
   portas: number[] // [predio, hp, ...]
   patamares: number[] // [predio, nivel, hp, ...]
   interiores: number[]
@@ -46,10 +74,14 @@ export interface EstruturasSnapshot {
 
 export interface Hud {
   tick: number; passo: number; segundos: number; fase: number; velocidade: number
+  /** SP da arvore e limite da partida (s), vindos do nivel */
+  sp: number; duracaoS: number
+  /** meta de vivos no fim do tempo (nivel); 0 = regra das 2 h (75% seguros) */
+  metaVivos: number
   civis: number; zumbis: number; soldados: number; civisIniciais: number
   infectados: number; mortos: number; resgatados: number; zumbisMortos: number
   salvos: number; panico: number; abrigados: number
-  jogadores: { time: number; humano: boolean; pronto: boolean; dinheiro: number; biomassa: number; recargas: Record<string, number>; melhorias: number[] }[]
+  jogadores: { time: number; humano: boolean; pronto: boolean; dinheiro: number; biomassa: number; recargas: Record<string, number>; melhorias: number[]; arvore: number[]; cargas: number[]; livre: boolean; cura: number; curaPronta: boolean; mutacoes: number }[]
   guarnicoes: number[] // [id, municao, pentes(-1 = infinito), soldados, ...]
   esquadroes: number[] // [id, x, y, z, modo, soldados, dono, hpMedio, zumbisPerto, ...]
   portas: number[] // [predio, hp, ...] barricadas de porta de pe
@@ -64,6 +96,12 @@ export interface Hud {
   seguros: number
   unidades: Unidade[]
   armadilhas: { id: number; tipo: number; dono: number; x: number; y: number; cargas: number; max: number }[]
+  /** predios especiais: vida 0..1; hospital: o que ele fez da cura e se esta parado (zumbi dentro); base: esquadroes vivos */
+  especiais: { id: number; predio: number; tipo: number; dono: number; vida: number; feito: number; parado: boolean; esquadroes: number; prox: number }[]
+  /** colonias da horda: vida do predio 0..1, proxima leva (s), a cada (s), e se veio da Expansao */
+  colonias: { id: number; predio: number; tipo: number; dono: number; vida: number; prox: number; cada: number; filha: boolean; vista: boolean; nivel: number; evoluir: number }[]
+  /** armadilhas da horda: `resta` = s ate a bile secar (0 nas outras) */
+  armadilhasH: { id: number; tipo: number; dono: number; x: number; y: number; vista: boolean; resta: number; armando: number }[]
   /** moradores em casa por predio (a cada ~1 s; nos outros quadros vem vazio) */
   moradores: Int32Array | null
   emCasa: number
@@ -74,12 +112,14 @@ export interface Unidade {
   id: number; tipo: number; dono: number; nivel: number; movel: boolean; predio: number; andar: number
   x: number; y: number; z: number; soldados: number; soldadosMax: number; hp: number
   municao: number; pente: number; pentes: number; pentesMax: number; emZona: boolean
-  dano: number; cadencia: number; alcance: number; area: number; fogo: number
+  dano: number; cadencia: number; alcance: number; alcanceMin: number; area: number; fogo: number
   precoNivel: number; reembolso: number; precoPente: number
   /** onde o posto esta mirando (zumbi da mira do primeiro soldado); NaN sem alvo */
   alvoX: number; alvoY: number
   /** posto fixo: ponto da borda do teto (onde atira) e frente para fora; NaN nos outros */
   bordaX: number; bordaY: number; frenteX: number; frenteY: number
+  /** blindado do Ramo 3 (um veiculo) */
+  apc: boolean
 }
 
 export class Simulacao {
@@ -135,6 +175,16 @@ export class Simulacao {
       case 'grito': if (m.fase === FASE_COMBATE) grito(m, j, a[0], a[1]); break
       case 'mutar': if (m.fase === FASE_COMBATE) mutar(m, j, a[0], a[1], a[2] | 0); break
       case 'novoFoco': if (m.fase === FASE_COMBATE) novoFoco(m, j, a[0], a[1]); break
+      case 'frenesi': if (m.fase === FASE_COMBATE) frenesi(m, j, a[0], a[1]); break
+      case 'despertar': if (m.fase === FASE_COMBATE) despertar(m, j, a[0], a[1]); break
+      case 'acido': if (m.fase === FASE_COMBATE) acido(m, j, a[0], a[1]); break
+      case 'nevoa': if (m.fase === FASE_COMBATE) nevoa(m, j, a[0], a[1]); break
+      case 'esporos': if (m.fase === FASE_COMBATE) esporos(m, j, a[0], a[1]); break
+      case 'ninho': if (m.fase !== FASE_FIM) ninho(m, j, a[0] | 0); break
+      case 'colonia': criarColonia(m, j, a[0] | 0, a[1] | 0); break
+      case 'evoluir': evoluirColonia(m, j, a[0] | 0); break
+      case 'armadilhaH': criarArmadilhaH(m, j, a[0] | 0, a[1], a[2]); break
+      case 'detonarH': detonarH(m, j, a[0] | 0); break
       case 'armadilha': criarArmadilha(m, j, a[0] | 0, a[1], a[2]); break
       case 'detonar': detonar(m, j, a[0] | 0); break
       case 'desmontar': desmontar(m, j, a[0] | 0); break
@@ -144,7 +194,11 @@ export class Simulacao {
       case 'reabastecer': reabastecer(m, j, a[0] | 0); break
       case 'fogo': ordemDeFogo(m, j, a[0] | 0, a[1], a[2]); break
       case 'sinalizador': if (m.fase === FASE_COMBATE) sinalizador(m, j, a[0], a[1]); break
+      case 'navio': criarNavio(m, j, a[0], a[1]); break
+      case 'especial': criarEspecial(m, j, a[0] | 0, a[1] | 0); break
+      case 'ops': usarHabilidade(m, j, a[0] | 0, a.slice(1)); break
       case 'melhoria': comprarMelhoria(m, j, a[0] | 0); break
+      case 'arvore': aplicarArvore(m, j, a.map((x) => x | 0), (t, id) => { if (t === 'guarnicao') reembolsar(m, j, id); else if (t === 'colonia') removerColonia(m, id, true); else desmontar(m, j, id) }); break
     }
   }
 
@@ -161,6 +215,8 @@ export class Simulacao {
   passoMundo(): void {
     const m = this.m, e = m.e, g = m.grade
     m.passo++
+    // zumbis da rua em ordem de bloco no mapa (cache); o celDe abaixo ja sai na ordem nova
+    if (m.passo % ORDEM.cada === 0 && m.nZumbis >= ORDEM.minimo) ordenarZumbis(m)
     const W = g.W, H = g.H, celDe = m.celDe, cam = e.camada, tp = e.tipo, ex = e.x, ey = e.y
     for (let i = 0; i < e.hi; i++) {
       if (tp[i] === T_VAZIO || cam[i] >= 0) { celDe[i] = -1; continue }
@@ -183,10 +239,18 @@ export class Simulacao {
     passoInteriores(m)
     passoArmadilhas(m)
     passoCombate(m)
+    passoNavios(m)
+    passoEspeciais(m)
+    passoOperacoes(m)
     passoApoio(m)
     passoHorda(m)
+    passoPoderes(m)
+    passoColonias(m)
+    passoArmadilhasH(m)
+    passoEstouros(m)
     if ((m.passo & 1) === 0) revelarEmboscadas(m)
     iaDefesaPasso(m)
+    iaHordaPasso(m)
     if (m.passo % 5 === 0) {
       for (const jog of m.jogadores) if (jog.time === TIME_EXERCITO) jog.dinheiro += RENDA.porSegundo * 5 * DT
       m.contarPopulacao(); this.recontar(); this.checarFim()
@@ -212,11 +276,20 @@ export class Simulacao {
     if (m.fase !== FASE_COMBATE || !m.zumbisIniciados) return
     for (const z of m.zonas) z.caida = z.rompida && z.zumbisDentro > 0
     let vencedor = -1, motivo = ''
-    if (m.nZumbis === 0) { vencedor = TIME_EXERCITO; motivo = 'Surto contido: nenhum zumbi de pe' }
-    else if (m.nCivis === 0) { vencedor = TIME_ZUMBI; motivo = 'Nenhum civil restou' }
-    else if (m.zonas.length > 0 && m.zonas.every((z) => z.caida) && m.nSoldados === 0) { vencedor = TIME_ZUMBI; motivo = 'Zonas e tropas destruidas' }
-    else if (m.segundos() >= DURACAO_MAX_S) {
-      if (m.nZumbis <= m.civisIniciais * 0.01) { vencedor = TIME_EXERCITO; motivo = 'Tempo esgotado: surto sob controle' }
+    // so dois fins de verdade (ordem do dono): todos os civis mortos, ou todos os zumbis mortos ou curados.
+    // Zona caida nao encerra mais: a horda tem que achar cada morador. As 2 h so desempatam.
+    // tutorial da horda: horda zerada renasce nos focos em vez de encerrar
+    if (m.nZumbis === 0 && m.cfg.tutorial && renascerNosFocos(m) > 0) return
+    // colonia ou ninho de pe ainda e horda: o exercito tem que limpar os predios (e fica sabendo, a cada 30 s)
+    if (m.nZumbis === 0 && geradoresVivos(m) && m.passo % 75 === 0) for (const jog of m.jogadores) if (jog.time === TIME_EXERCITO) m.msg(jog.id, 'Nenhum zumbi de pé, mas a horda tem colônia ou ninho: limpe os prédios dela')
+    if (m.nZumbis === 0 && !geradoresVivos(m)) { vencedor = TIME_EXERCITO; motivo = 'Surto contido: nenhum zumbi de pe' }
+    else if (m.nCivis === 0) { vencedor = TIME_ZUMBI; motivo = 'Contaminacao total: nenhum civil restou' }
+    else if (m.segundos() >= (m.cfg.duracaoS ?? DURACAO_MAX_S)) {
+      const seguros = m.civisIniciais ? (this.contagem.salvos + m.resgatados) / m.civisIniciais : 0
+      const vivosT = m.civisIniciais ? (m.nCivis + m.resgatados) / m.civisIniciais : 0
+      const meta = m.cfg.metaVivos
+      const contido = m.nZumbis <= m.civisIniciais * 0.01 || (meta !== undefined ? vivosT >= meta : seguros >= META_SEGUROS)
+      if (contido) { vencedor = TIME_EXERCITO; motivo = 'Tempo esgotado: surto sob controle' }
       else { vencedor = TIME_ZUMBI; motivo = 'Tempo esgotado: surto fora de controle' }
     }
     if (vencedor < 0) return
@@ -250,6 +323,19 @@ export class Simulacao {
     if (m.mem) m.mem.assinar(mix)
     if (m.cmdHorda) { mix(m.cmdHorda.ondas); mix(m.cmdHorda.planosEscolhidos.length) }
     if (m.cmdExercito) { mix(m.cmdExercito.pontesDerrubadas); mix(m.cmdExercito.planosEscolhidos.length) }
+    for (const nv of m.navios) { mix(nv.id); mix(nv.x); mix(nv.y); mix(nv.tiros) }
+    for (const s of m.especiais) { mix(s.id); mix(s.predio); mix(s.tipo); mix(s.prox); mix(Math.round(s.feito * 1e6)); mix(s.esquadroes.length) }
+    for (const jog of m.jogadores) { mix(Math.round(jog.cura * 1e6)); mix(jog.curaPronta ? 1 : 0) }
+    mix(m.curados)
+    for (const f of m.fogos) { mix(f.ate); mix(f.celulas.length) }
+    for (const i of m.curando) { mix(i); mix(m.e.curaAte[i]); mix(m.e.curaGer[i]) }
+    for (const a of [...m.frenesis, ...m.nevoas]) { mix(a.dono); mix(a.ate); mix(Math.round(a.x)); mix(Math.round(a.y)) }
+    for (const n of m.ninhos) { mix(n.predio); mix(n.dono); mix(n.prox) }
+    for (const c of m.coloniasH) { mix(c.id); mix(c.predio); mix(c.tipo); mix(c.dono); mix(c.prox); mix(c.expande); mix(c.filha ? 1 : 0); mix(c.pago); mix(c.vista ? 1 : 0); mix(c.nivel) }
+    for (const a of m.armadilhasH) { mix(a.id); mix(a.tipo); mix(a.dono); mix(Math.round(a.x)); mix(Math.round(a.y)); mix(a.ate); mix(a.vista ? 1 : 0); mix(a.arma) }
+    mix(m.estouros.length); mix(m.nBile)
+    for (let b = 0; b < m.desabado.length; b++) if (m.desabado[b] || m.predioHp[b] >= 0) { mix(b); mix(m.predioHp[b]); mix(m.desabado[b]) }
+    for (const jog of m.jogadores) { for (let k = 0; k < jog.arvore.length; k++) mix(jog.arvore[k]); for (let k = 0; k < 5; k++) mix(jog.cargasUsadas[k]) }
     mix(m.passo); mix(m.tick); mix(m.infectados); mix(m.zumbisMortos)
     return h >>> 0
   }
@@ -258,16 +344,24 @@ export class Simulacao {
 
   escreverPosicoes(pos: Int16Array, cor: Uint8Array): number {
     const m = this.m, e = m.e, n = e.hi, rec = m.rec, agora = m.passo - 2
+    // de dia o teto e visto do satelite: zumbi no teto nunca fica oculto (a noite vale a regra do andar)
+    const dia = luzDoDia(m) >= 0.5
+    const temNevoa = m.nevoas.length > 0
     for (let i = 0; i < n; i++) {
       const t = e.tipo[i]
       if (t === T_VAZIO) { cor[i] = 0; continue }
       pos[i * 3] = Math.round(e.x[i] * 4); pos[i * 3 + 1] = Math.round(e.y[i] * 4); pos[i * 3 + 2] = Math.round(e.z[i] * 4)
       if (t === T_CIVIL) { const s = e.estado[i]; cor[i] = s === C_CALMO ? 1 : s === C_PANICO ? 2 : s === C_ABRIGADO ? 4 : 3 }
       else if (t === T_ZUMBI) {
-        cor[i] = e.sub[i] === M_ESTALADOR && e.estado[i] === Z_EMBOSCADA && e.folego[i] === 0 ? 12 : 8 + e.sub[i]
+        cor[i] = e.curaAte[i] > 0 ? 14 : e.sub[i] === M_ESTALADOR && e.estado[i] === Z_EMBOSCADA && e.folego[i] === 0 ? 12 : COR_MUTACAO[e.sub[i]]
         // dentro de predio, num andar sem soldado nem drone agora: o exercito nao ve (a horda ve)
         const b = e.camada[i]
-        if (b >= 0 && rec.andar(b, Math.min(e.andar[i], rec.base[b + 1] - rec.base[b] - 1), agora) < 0) cor[i] |= OCULTO_EXERCITO
+        if (b < 0 && temNevoa && naNevoa(m, e.x[i], e.y[i])) cor[i] |= OCULTO_EXERCITO
+        if (b >= 0) {
+          const topo = rec.base[b + 1] - rec.base[b] - 1, nv = Math.min(e.andar[i], topo)
+          const noTeto = nv === topo && e.degrau[i] === 0
+          if (!(dia && noTeto) && rec.andar(b, nv, agora) < 0) cor[i] |= OCULTO_EXERCITO
+        }
       }
       else if (t === T_SOLDADO) cor[i] = 16 + Math.max(0, e.dono[i]) * 4 + e.sub[i]
     }
@@ -280,13 +374,15 @@ export class Simulacao {
     m.mensagens = []
     const hud: Hud = {
       tick: m.tick, passo: m.passo, segundos: m.segundos(), fase: m.fase, velocidade: m.velocidade,
+      sp: m.cfg.sp ?? SP_MAX, duracaoS: m.cfg.duracaoS ?? DURACAO_MAX_S, metaVivos: m.cfg.metaVivos ?? 0,
       civis: m.nCivis, zumbis: m.nZumbis, soldados: m.nSoldados, civisIniciais: m.civisIniciais,
       infectados: m.infectados, mortos: m.mortosColateral, resgatados: m.resgatados, zumbisMortos: m.zumbisMortos,
       salvos: this.contagem.salvos, panico: this.contagem.panico, abrigados: this.contagem.abrigados,
       jogadores: m.jogadores.map((j) => {
         const rec: Record<string, number> = {}
         for (const k in j.recargas) { const r = (j.recargas[k] - m.passo) / PASSOS_POR_S; if (r > 0) rec[k] = r }
-        return { time: j.time, humano: j.humano, pronto: j.pronto, dinheiro: Math.floor(j.dinheiro), biomassa: Math.floor(j.biomassa), recargas: rec, melhorias: j.melhorias.slice() }
+        return { time: j.time, humano: j.humano, pronto: j.pronto, dinheiro: Math.floor(j.dinheiro), biomassa: Math.floor(j.biomassa), recargas: rec, melhorias: j.melhorias.slice(),
+          arvore: Array.from(j.arvore), cargas: [0, 1, 2, 3, 4].map((h) => cargas(m, j.id, h)), livre: j.livre, cura: j.cura, curaPronta: j.curaPronta, mutacoes: j.mutacoes }
       }),
       guarnicoes: [], esquadroes: [], portas: [], patamares: [], renda: RENDA.porSegundo,
       segHp: m.segmentos.map((s) => (s.rompido ? 0 : Math.max(1, Math.round((100 * s.hp) / s.hpMax)))),
@@ -298,6 +394,9 @@ export class Simulacao {
       moradores: m.tick % 10 === 0 ? m.moradores.slice() : null,
       emCasa: totalMoradores(m),
       armadilhas: m.armadilhas.filter((a) => a.ativa).map((a) => ({ id: a.id, tipo: a.tipo, dono: a.dono, x: a.x, y: a.y, cargas: a.cargas, max: ARMADILHAS[a.tipo].durabilidade })),
+      colonias: m.coloniasH.map((c) => ({ id: c.id, predio: c.predio, tipo: c.tipo, dono: c.dono, vida: m.predioHp[c.predio] < 0 ? 1 : m.predioHp[c.predio] / predioHpMax(m, c.predio), prox: Math.max(0, (passoDaLeva(c) - m.passo) / PASSOS_POR_S), cada: cadaColonia(m, c.dono, c.tipo, c.nivel), filha: c.filha, vista: c.vista, nivel: c.nivel, evoluir: precoEvoluir(m, c) })),
+      armadilhasH: m.armadilhasH.map((a) => ({ id: a.id, tipo: a.tipo, dono: a.dono, x: a.x, y: a.y, vista: a.vista, resta: a.ate ? Math.max(0, (a.ate - m.passo) / PASSOS_POR_S) : 0, armando: a.arma < 0 ? -1 : Math.max(0, (a.arma - m.passo) / PASSOS_POR_S) })),
+      especiais: m.especiais.map((s) => ({ id: s.id, predio: s.predio, tipo: s.tipo, dono: s.dono, vida: m.predioHp[s.predio] < 0 ? 1 : m.predioHp[s.predio] / predioHpMax(m, s.predio), feito: s.feito, parado: s.parado, esquadroes: s.esquadroes.length, prox: Math.max(0, (s.prox - m.passo) / PASSOS_POR_S) })),
     }
     for (let p = 0; p < m.portaHp.length; p++) if (m.portaHp[p] > 0) hud.portas.push(p, m.portaHp[p])
     for (const [p, bar] of m.patamar) for (let n = 0; n < bar.length; n++) if (bar[n] > 0) hud.patamares.push(p, n, bar[n])
@@ -317,7 +416,7 @@ export class Simulacao {
 
   /** ficha de uma guarnicao para o inspetor */
   unidade(id: number, emZona: boolean): Unidade {
-    const m = this.m, gu = m.guarnicoes.find((g) => g.id === id)!, st = GUARNICOES[gu.tipo], nv = gu.nivel - 1, e = m.e
+    const m = this.m, gu = m.guarnicoes.find((g) => g.id === id)!, st = gu.apc ? GUARNICOES[3] : GUARNICOES[gu.tipo], nv = gu.nivel - 1, e = m.e
     let sx = 0, sy = 0, sz = 0, hp = 0, n = 0
     for (const i of gu.soldados) { sx += e.x[i]; sy += e.y[i]; sz += e.z[i]; hp += e.hp[i]; n++ }
     const pr = gu.predio >= 0 ? m.grade.predios[gu.predio] : null
@@ -332,9 +431,10 @@ export class Simulacao {
       x, y, z, soldados: n, soldadosMax: gu.cheio || st.soldados, hp: n ? hp / n : 0,
       municao: gu.municao, pente: Math.round(st.pente * NIVEL.pente[nv]), pentes: gu.pentes, pentesMax: pentesMax(m, gu), emZona,
       dano: Math.round(st.dano * NIVEL.dano[nv] * (1 + 0.12 * (m.jogadores[gu.dono]?.melhorias[U_DANO] ?? 0))),
-      cadencia: st.cadencia * NIVEL.cadencia[nv], alcance: Math.round((st.alcanceBase + st.alcancePorM * (z + 1.5)) * NIVEL.alcance[nv]),
+      cadencia: st.cadencia * NIVEL.cadencia[nv], alcance: Math.round(alcanceDe(gu.tipo, z, gu.nivel, pr && temNo(m, gu.dono, R1A1) ? pr.area : 0)), alcanceMin: st.alcanceMin,
       area: st.area, fogo: gu.fogo, precoNivel: precoNivel(m, gu), reembolso: valorReembolso(m, gu), precoPente: precoPente(m, gu),
       alvoX, alvoY,
+      apc: !!gu.apc,
       bordaX: gu.borda ? gu.borda.x : NaN, bordaY: gu.borda ? gu.borda.y : NaN, frenteX: gu.borda ? gu.borda.nx : NaN, frenteY: gu.borda ? gu.borda.ny : NaN,
     }
   }
@@ -353,11 +453,21 @@ export class Simulacao {
       versao: m.versaoEstruturas,
       zonas: m.zonas.map((z) => ({ id: z.id, dono: z.dono, pts: z.pts, celulas: z.celulas, rompida: z.rompida })),
       segmentos: m.segmentos.map((s) => ({ celulas: s.celulas, portao: s.portao, zona: s.zona })),
+      tracos: m.murosAvulsos.map((w) => ({ pts: w.pts, dono: w.dono })),
+      navios: m.navios.map((n) => ({ id: n.id, dono: n.dono, x: n.x, y: n.y })),
+      especiais: m.especiais.map((s) => ({ predio: s.predio, tipo: s.tipo, dono: s.dono })),
+      fogo: m.fogos.flatMap((f) => f.celulas),
+      desabados: Array.from(m.desabado.keys()).filter((b) => m.desabado[b]),
+      escombros: m.escombros.slice(),
       guarnicoes: m.guarnicoes.map((g) => ({ id: g.id, predio: g.predio, andar: g.andar, tipo: g.tipo, dono: g.dono, ativa: g.ativa, movel: g.movel, nivel: g.nivel, bx: g.borda ? g.borda.x : NaN, by: g.borda ? g.borda.y : NaN })),
       holds: m.holds.map((h) => ({ x: h.x, y: h.y, rExt: h.rExt, rInt: h.rInt, dono: h.dono })),
       corredores: m.corredores.map((c) => ({ pts: c.pts, dono: c.dono })),
       focos: m.focos.map((f) => ({ ...f })),
       marcas: m.marcas.map((k) => ({ x: k.x, y: k.y, dono: k.dono })),
+      nevoas: m.nevoas.map((k) => ({ x: k.x, y: k.y, r: k.r, dono: k.dono })),
+      ninhos: m.ninhos.map((n) => ({ predio: n.predio, dono: n.dono })),
+      colonias: m.coloniasH.map((c) => ({ predio: c.predio, tipo: c.tipo, dono: c.dono, filha: c.filha, vista: c.vista, nivel: c.nivel })),
+      armadilhasH: m.armadilhasH.map((a) => ({ id: a.id, tipo: a.tipo, dono: a.dono, x: a.x, y: a.y, vista: a.vista })),
       portas, patamares, interiores,
       armadilhas: m.armadilhas.filter((a) => a.ativa).map((a) => ({ id: a.id, tipo: a.tipo, dono: a.dono, x: a.x, y: a.y, raio: ARMADILHAS[a.tipo].raio, minas: a.minas.filter((c) => c >= 0) })),
       luzes: m.luzes.map((l) => ({ x: l.x, y: l.y, r: l.r, dono: l.dono, ceu: l.ate >= 0 })),

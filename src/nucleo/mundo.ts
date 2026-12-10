@@ -1,13 +1,14 @@
 import {
   C_ABRIGADO, C_CALMO, C_HOLD, C_PANICO, C_SALVO, CEL, DT, G_LIVRE, G_PORTAO, HP, INF, M_COMUM, MUTACOES,
-  HP_PONTE, MAPA_MUITO_GRANDE, PASSOS_POR_S, RENDA, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI, Z_CACANDO,
+  ATRATOR_GROSSO, HP_PONTE, MAPA_MUITO_GRANDE, PASSOS_POR_S, RENDA, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI, Z_CACANDO,
+  N_MUTACOES, ESTOURO, M_PUSTULENTO,
 } from './constantes.ts'
 import { Entidades } from './entidades.ts'
 import { Grade } from './grade.ts'
 import { HashEspacial } from './hash.ts'
 import type { MapaCompacto } from './mapa.ts'
 import { Rng, mistura } from './rng.ts'
-import { CalculadorCampo } from './campo.ts'
+import { CalculadorCampo, CampoJanela, Toque } from './campo.ts'
 import { CampoGrosso, GradeGrossa } from './grosso.ts'
 import { Influencia, Setores } from './setores.ts'
 import { ComandoHorda } from './comandoHorda.ts'
@@ -28,6 +29,8 @@ export interface ConfigPartida {
   jogadores: JogadorCfg[] // indice = id do jogador (dono)
   zumbisPorFoco?: number
   capacidade?: number
+  /** partida com arvore: o exercito humano comeca com o kit enxuto e libera o resto pela arvore (padrao: nao) */
+  arvore?: boolean
   /** a IA aprende o adversario durante a partida (padrao: sim) */
   aprender?: boolean
   /**
@@ -36,6 +39,22 @@ export interface ConfigPartida {
    * infectados e -5% soldados perdidos, e em pares cada decisao "frente" poupou ~60 mordidas em 180 s.
    */
   comandante?: boolean | 'horda' | 'exercito'
+  /** biomassa inicial da horda (padrao 40; o tutorial da mais para testar os poderes) */
+  biomassa?: number
+  /**
+   * tutorial da horda: a defesa da IA fica nos postos (sem helicoptero, bombardeio nem esquadrao de
+   * reforco) e a horda zerada renasce nos focos em vez de encerrar a partida (era fim aos ~60 s em 30 de 32 focos)
+   */
+  tutorial?: boolean
+  /** SP da arvore nesta partida (o nivel decide: 10 no 1, 30 no 5; padrao SP_MAX) */
+  sp?: number
+  /** limite da partida em segundos (o nivel decide; padrao 7200) */
+  duracaoS?: number
+  /**
+   * fim por tempo nos niveis: o exercito vence com pelo menos esta fracao dos civis vivos (o nivel
+   * calibra pela partida IA contra IA, ferramentas/niveis.ts). Sem ela vale a regra das 2 h (75% seguros).
+   */
+  metaVivos?: number
 }
 
 export interface Jogador {
@@ -47,6 +66,16 @@ export interface Jogador {
   biomassa: number
   recargas: Record<string, number> // passo do mundo em que libera
   melhorias: number[] // nivel de cada MELHORIA (0..3)
+  /** arvore pre-missao (no -> 0/1; Ramo 3: cargas compradas) e cargas ja gastas por habilidade */
+  arvore: Uint8Array
+  cargasUsadas: Uint8Array
+  /** passa pelos portoes da arvore sem SP (IA de defesa, testes): sem as passivas */
+  livre: boolean
+  /** pesquisa da cura (0..1, soma dos hospitais vivos) e se ja terminou (fica para sempre) */
+  cura: number
+  curaPronta: boolean
+  /** mutacoes feitas (o tutorial le) */
+  mutacoes: number
 }
 
 /** zona = -1: muro avulso (barra rua, sem zona) */
@@ -56,7 +85,10 @@ export interface Guarnicao {
   id: number; predio: number; andar: number; tipo: number; dono: number; pentes: number; municao: number; recarga: number; soldados: number[]; ativa: boolean
   // esquadrao movel (infantaria): predio = -1 quando esta na rua
   movel: boolean; modo: number; dx: number; dy: number; ax: number; ay: number
-  campo: Uint16Array | null; campoCel: number; calmo: number; ameaca: number; zx: number; zy: number
+  /** campo de caminho ate a ancora, recortado na janela que o BFS alcancou; campoLim = limite usado */
+  /** blindado (Ramo 3): um veiculo, metralhadora da torreta, nunca entra em predio */
+  apc?: boolean
+  campo: CampoJanela | null; campoLim?: number; folga?: number; campoCel: number; calmo: number; ameaca: number; zx: number; zy: number
   /** 1..4; quanto ja custou (reembolso); ordem de fogo do morteiro (tiros restantes no ponto); versao da grade do campo */
   nivel: number; investido: number; fogo: number; fx: number; fy: number; campoVer: number
   /** soldados quando foi criada (reembolso proporcional aos vivos) */
@@ -88,13 +120,32 @@ export interface Hold { id: number; dono: number; x: number; y: number; rExt: nu
 export interface Corredor { id: number; dono: number; pts: number[] }
 export interface Foco { x: number; y: number; dono: number; oculto: boolean }
 export interface Marca { x: number; y: number; dono: number; ate: number }
+/** area de poder da horda com prazo (frenesi, nevoa) */
+export interface AreaHorda { x: number; y: number; r: number; dono: number; ate: number }
+/** predio infestado pela horda: solta zumbis na porta a cada PODERES.ninho.cada s */
+export interface Ninho { predio: number; dono: number; prox: number }
+/**
+ * colonia da horda num predio (colonias.ts): `tipo` = mutacao que gera; `filha` = veio da Expansao
+ * (nao conta no teto do jogador); `pago` = biomassa devolvida se a arvore tirar o no; `vista` = o
+ * exercito ja achou (colonia de estaladores comeca escondida)
+ */
+/** colonia da horda; tipo 0 = tumor (biomassa); nivel 1..3 (Evoluir) */
+export interface Colonia { id: number; predio: number; tipo: number; dono: number; prox: number; expande: number; filha: boolean; pago: number; vista: boolean; nivel: number }
+/** armadilha da horda na rua (AH_CASULO, AH_BOLSA, AH_BILE); `ate` so na bile; `vista` = o exercito ve */
+/** `arma` = passo em que arma (-1: posta na preparacao, arma ARMADILHA_H.arma s depois do surto) */
+export interface ArmadilhaH { id: number; tipo: number; dono: number; x: number; y: number; ate: number; vista: boolean; pago: number; arma: number }
 export interface Grito { x: number; y: number; dono: number; ate: number; raio: number; campo: Uint16Array }
+export interface Navio { id: number; dono: number; x: number; y: number; prox: number; tiros: number }
+/** predio especial: base (gera esquadrao) ou hospital (pesquisa a cura); `feito` = parte da cura que este hospital ja fez */
+export interface Especial { id: number; predio: number; tipo: number; dono: number; prox: number; feito: number; parado: boolean; esquadroes: number[] }
 export interface Granada { x: number; y: number; t: number; dano: number; raio: number; dono: number; estrutura: number; de?: Guarnicao }
 /** armadilha na rua; `cargas`: espinhos = vida restante, minas = minas vivas, C4 = 1 ate detonar */
 export interface Armadilha { id: number; tipo: number; dono: number; x: number; y: number; celulas: number[]; cargas: number; minas: number[]; ativa: boolean }
 /** luz a noite: holofote (ate = -1) ou sinalizador */
 export interface Luz { x: number; y: number; r: number; ate: number; dono: number }
-export interface Bombardeio { ax: number; ay: number; bx: number; by: number; t: number; dono: number; impactos: number }
+export interface Bombardeio { ax: number; ay: number; bx: number; by: number; t: number; dono: number; impactos: number; pesado?: boolean }
+/** linha de fogo: celulas (eram rua livre) e o passo em que apaga */
+export interface Fogo { dono: number; celulas: number[]; ate: number }
 export interface Aeronave {
   id: number; tipo: 'heli' | 'resgate' | 'drone'; dono: number
   x: number; y: number; z: number; ang: number
@@ -111,10 +162,10 @@ export const FASE_FIM = 2
 
 export interface Resultado { vencedor: number; motivo: string; estrelas: number; salvosPct: number; infectadosPct: number }
 
-/** Passabilidade por tipo de celula: [livre, predio, agua, muro, portao] */
-export const PASSA_ZUMBI = Uint8Array.from([1, 0, 0, 0, 0])
+/** Passabilidade por tipo de celula: [livre, predio, agua, muro, portao, escombro] */
+export const PASSA_ZUMBI = Uint8Array.from([1, 0, 0, 0, 0, 0, 0])
 /** civil atravessa muro (o povo e puxado para dentro pela muralha); zumbi nao */
-export const PASSA_CIVIL = Uint8Array.from([1, 0, 0, 1, 1])
+export const PASSA_CIVIL = Uint8Array.from([1, 0, 0, 1, 1, 0, 0])
 
 export class Mundo {
   readonly cfg: ConfigPartida
@@ -161,8 +212,18 @@ export class Mundo {
   readonly mascaraPerigo: Uint16Array
   /** mapa muito grande (mais de 3 milhoes de celulas): o atrator so expande perto da horda (criada sob demanda) */
   mascaraAtrator: Uint16Array | null = null
-  /** mapa muito grande: os campos de caminho dos esquadroes saem de um conjunto fixo (13 MB cada) */
-  readonly camposEsquadrao: { buf: Uint16Array; gu: Guarnicao | null; usado: number }[] = []
+  /** rascunho do BFS dos esquadroes: do tamanho da grade, sempre INF em repouso (um so para todos) */
+  private rascunho: Uint16Array | null = null
+  readonly toqueCampo = new Toque()
+  /** campo da patrulha (um esquadrao por passo): nao mexe no campo da ancora */
+  campoPatrulha: CampoJanela | null = null
+  /** passo e quantos BFS grandes de esquadrao ja rodaram nele (teto por passo contra os picos) */
+  bfsGrandePasso = -1
+  bfsGrandes = 0
+  rascunhoCampo(): Uint16Array {
+    if (!this.rascunho) { this.rascunho = new Uint16Array(this.grade.tipo.length); this.rascunho.fill(INF) }
+    return this.rascunho
+  }
   blocosAtrator: Uint8Array | null = null
   readonly blocosPerigo: Uint8Array
   temSeguranca = false
@@ -184,12 +245,26 @@ export class Mundo {
   jogadores: Jogador[] = []
   zonas: Zona[] = []
   segmentos: Segmento[] = []
+  /** traco de cada muro avulso (so desenho: o render faz uma linha continua por ele) */
+  murosAvulsos: { pts: number[]; dono: number }[] = []
   guarnicoes: Guarnicao[] = []
   holds: Hold[] = []
   corredores: Corredor[] = []
   focos: Foco[] = []
   marcas: Marca[] = []
   gritos: Grito[] = []
+  frenesis: AreaHorda[] = []
+  nevoas: AreaHorda[] = []
+  ninhos: Ninho[] = []
+  /** colonias da horda postas pelo jogador (o `colonias` acima e o campo de caminho dos estaladores) */
+  coloniasH: Colonia[] = []
+  /** armadilhas da horda */
+  armadilhasH: ArmadilhaH[] = []
+  /** celulas com bile (lento para civil e soldado); null ate a primeira bile */
+  bileDe: Uint8Array | null = null
+  nBile = 0
+  /** estouros na fila (pustulento, bolsa): x, y, dono, raio, dano, infecta, estrutura */
+  estouros: number[] = []
   granadas: Granada[] = []
   bombardeios: Bombardeio[] = []
   aeronaves: Aeronave[] = []
@@ -197,6 +272,15 @@ export class Mundo {
   luzes: Luz[] = []
   /** celula -> indice em armadilhas (-1): o zumbi so consulta a propria celula */
   readonly armDe: Int16Array
+  /**
+   * cache por zumbi de cgAlvo.valor(celula): celula onde foi lido e o valor. Vale enquanto o campo e a
+   * grade grossa nao mudam (alvoChave); quem segue na mesma celula nao rele o mapa de 6,7 mi celulas
+   */
+  readonly alvoCel: Int32Array
+  readonly alvoVal: Uint16Array
+  alvoChave = ''
+  /** ordem espacial (ordem.ts): origem[slot] = slot de quem esta ali no ultimo quadro lido pelo render; null = nada mudou */
+  origem: Int32Array | null = null
   /** vida de cada ponte do mapa; 0 = caiu */
   readonly ponteHp: Float32Array
   proxId = 1
@@ -218,6 +302,21 @@ export class Mundo {
   readonly fugindo: Int32Array
   readonly alarmado: Uint8Array
   readonly evacuando: Uint8Array
+  /** vida de cada predio (-1 = cheia, ainda nao tocada), desabados e as celulas de escombro (desenho) */
+  readonly predioHp: Float32Array
+  readonly desabado: Uint8Array
+  escombros: number[] = []
+  /** navios de apoio na agua */
+  navios: Navio[] = []
+  /** predios especiais (base militar, hospital) */
+  especiais: Especial[] = []
+  /** linhas de fogo acesas; zumbis curados (viraram civis) */
+  fogos: Fogo[] = []
+  curados = 0
+  /** slots de zumbis curando (a entrada vale enquanto e.curaAte[i] > 0) */
+  curando: number[] = []
+  /** passo em que acaba a comida do predio (os moradores saem atras da zona); fixo desde o povoamento */
+  readonly estoqueAte: Int32Array
   /** porta trancada por quem ficou em casa (a horda arromba na rua) */
   readonly trancaHp: Int16Array
   // estatisticas
@@ -228,7 +327,7 @@ export class Mundo {
   zumbisMortos = 0
   soldadosPerdidos = 0
   /** infeccoes por mutacao de quem mordeu (estatistica, fora da assinatura) */
-  infPor = [0, 0, 0, 0]
+  infPor = new Array<number>(N_MUTACOES).fill(0)
   /** memoria do adversario (aprendizado na partida); null = ninguem aprende */
   readonly mem: Memoria | null
   nCivis = 0
@@ -254,21 +353,22 @@ export class Mundo {
     this.hashAlvo = new HashEspacial(nCel, cap)
     this.celDe = new Int32Array(cap).fill(-1)
     this.calc = new CalculadorCampo(this.grade.W, this.grade.H)
-    const grosso = nCel > MAPA_MUITO_GRANDE
+    const grosso = nCel > MAPA_MUITO_GRANDE, atratorGrosso = nCel > ATRATOR_GROSSO
     this.perigo = new Uint16Array(grosso ? 1 : nCel).fill(INF)
     this.alvoZ = new Uint16Array(grosso ? 1 : nCel).fill(INF)
-    this.atrator = new Uint16Array(grosso ? 1 : nCel).fill(INF)
+    this.atrator = new Uint16Array(atratorGrosso ? 1 : nCel).fill(INF)
     // comandante da horda sem jogador zumbi humano; do exercito quando o exercito e da IA
     const cmd = cfg.comandante ?? true
     const cmdH = (cmd === true || cmd === 'horda') && !cfg.jogadores.some((j) => j.time === TIME_ZUMBI && j.humano)
     const cmdE = (cmd === true || cmd === 'exercito') && cfg.jogadores.some((j) => j.time === TIME_EXERCITO && !j.humano)
-    if (grosso || cmdH || cmdE) {
+    if (grosso || atratorGrosso || cmdH || cmdE) {
       this.grossa = new GradeGrossa(this.grade.W, this.grade.H)
       this.grossa.construir(this.grade.tipo, PASSA_ZUMBI, this.grade.versao)
       this.grade.mudancas = []
     } else this.grossa = null
-    if (grosso) { const gg = this.grossa!; this.cgPerigo = new CampoGrosso(gg); this.cgAlvo = new CampoGrosso(gg); this.cgAtrator = new CampoGrosso(gg) }
-    else { this.cgPerigo = null; this.cgAlvo = null; this.cgAtrator = null }
+    if (grosso) { const gg = this.grossa!; this.cgPerigo = new CampoGrosso(gg, true); this.cgAlvo = new CampoGrosso(gg) }
+    else { this.cgPerigo = null; this.cgAlvo = null }
+    this.cgAtrator = atratorGrosso ? new CampoGrosso(this.grossa!) : null
     this.seguranca = new Uint16Array(nCel).fill(INF)
     this.ruido = new Uint16Array(nCel).fill(INF)
     this.colonias = new Uint16Array(nCel).fill(INF)
@@ -284,14 +384,16 @@ export class Mundo {
     this.rec = new Reconhecimento(this.grade.predios)
     this.ocItens = new Int32Array(1024)
     this.guarnicaoDe = new Int32Array(nP)
-    this.moradores = new Int32Array(nP); this.fugindo = new Int32Array(nP)
+    this.moradores = new Int32Array(nP); this.fugindo = new Int32Array(nP); this.estoqueAte = new Int32Array(nP); this.predioHp = new Float32Array(nP).fill(-1); this.desabado = new Uint8Array(nP)
     this.alarmado = new Uint8Array(nP); this.evacuando = new Uint8Array(nP); this.trancaHp = new Int16Array(nP)
     this.armDe = new Int16Array(nCel).fill(-1)
+    this.alvoCel = new Int32Array(this.e.tipo.length).fill(-1); this.alvoVal = new Uint16Array(this.e.tipo.length)
     this.ponteHp = new Float32Array(this.grade.nPontes).fill(HP_PONTE)
 
     cfg.jogadores.forEach((j, id) => this.jogadores.push({
       id, time: j.time, humano: j.humano, pronto: !j.humano,
-      dinheiro: j.time === TIME_EXERCITO ? 12000 : 0, biomassa: j.time === TIME_ZUMBI ? 40 : 0, recargas: {}, melhorias: [0, 0, 0, 0, 0],
+      dinheiro: j.time === TIME_EXERCITO ? 12000 : 0, biomassa: j.time === TIME_ZUMBI ? (cfg.biomassa ?? 40) : 0, recargas: {}, melhorias: [0, 0, 0, 0, 0],
+      arvore: new Uint8Array(15), cargasUsadas: new Uint8Array(5), livre: !(cfg.arvore && j.humano), cura: 0, curaPronta: false, mutacoes: 0,
     }))
     // a horda aprende sem jogador zumbi humano; o exercito, quando e da IA
     const ap = cfg.aprender !== false
@@ -388,7 +490,8 @@ export class Mundo {
     e.dono[i] = dono; e.timer[i] = 2; e.alvo[i] = -1; e.mira[i] = -1; e.vx[i] = 0; e.vy[i] = 0
     this.nZumbis++
     const jd = this.jogadores[dono]
-    if (jd && jd.time === TIME_ZUMBI) jd.biomassa += 1
+    // Voracidade (no 9 da arvore da horda, H_VORACIDADE em arvore.ts): 2 por mordida
+    if (jd && jd.time === TIME_ZUMBI) jd.biomassa += jd.arvore[9] > 0 ? 2 : 1
     this.eventos.push(3, e.x[i], e.y[i], e.z[i])
   }
 
@@ -402,11 +505,20 @@ export class Mundo {
     if (!gu.soldados.length) { gu.ativa = false; this.versaoEstruturas++ }
   }
 
+  /** pustulento que estourou na mordida: some sem contar como abate (nem para a memoria) e estoura */
+  estourarPustulento(i: number): void {
+    const e = this.e
+    if (e.tipo[i] !== T_ZUMBI) return
+    this.estouros.push(e.x[i], e.y[i], e.dono[i], ESTOURO.raio, ESTOURO.dano, ESTOURO.infecta, 0)
+    this.nZumbis--
+    e.remover(i)
+  }
+
   /** morte (tiro, bomba). Credita o abate ao dono do tiro. */
   matar(i: number, dono: number): void {
     const e = this.e, t = e.tipo[i]
     if (t === T_VAZIO) return
-    if (t === T_ZUMBI) { this.zumbisMortos++; this.nZumbis--; const j = this.jogadores[dono]; if (j && j.time === TIME_EXERCITO) j.dinheiro += RENDA.porAbate; if (this.mem) this.mem.morteZ(e.x[i], e.y[i], e.sub[i]) }
+    if (t === T_ZUMBI) { this.zumbisMortos++; this.nZumbis--; const j = this.jogadores[dono]; if (j && j.time === TIME_EXERCITO) j.dinheiro += RENDA.porAbate; if (this.mem) this.mem.morteZ(e.x[i], e.y[i], e.sub[i]); if (e.sub[i] === M_PUSTULENTO && e.camada[i] < 0) this.estouros.push(e.x[i], e.y[i], e.dono[i], ESTOURO.raio, ESTOURO.dano, ESTOURO.infecta, 0) }
     else if (t === T_CIVIL) { this.mortosColateral++; this.nCivis-- }
     else if (t === T_SOLDADO) { this.soldadosPerdidos++; this.nSoldados--; this.tirarDaGuarnicao(i); if (this.mem) this.mem.perdaS(e.x[i], e.y[i]) }
     if (e.camada[i] >= 0 && e.degrau[i] > 0) {
@@ -474,20 +586,24 @@ export class Mundo {
     this.ocCiv.fill(0); this.ocSold.fill(0); this.ocZumb.fill(0)
     const ini = this.ocInicio
     ini.fill(0)
+    // tudo em variavel local: o Mundo tem centenas de campos e a leitura de this.x no laco de 200 mil
+    // entidades custava 24 ms por passo (20% do passo com 200k zumbis)
+    const cam = e.camada, tp = e.tipo, hi = e.hi, oc = this.ocCiv, os = this.ocSold, oz = this.ocZumb
     let dentro = 0
-    for (let i = 0; i < e.hi; i++) {
-      const b = e.camada[i]
-      if (b < 0 || e.tipo[i] === T_VAZIO) continue
+    for (let i = 0; i < hi; i++) {
+      const b = cam[i]
+      if (b < 0) continue
+      const t = tp[i]
+      if (t === T_VAZIO) continue
       ini[b + 1]++; dentro++
-      const t = e.tipo[i]
-      if (t === T_CIVIL) this.ocCiv[b]++; else if (t === T_SOLDADO) this.ocSold[b]++; else this.ocZumb[b]++
+      if (t === T_CIVIL) oc[b]++; else if (t === T_SOLDADO) os[b]++; else oz[b]++
     }
     for (let b = 1; b <= nP; b++) ini[b] += ini[b - 1]
     if (this.ocItens.length < dentro) this.ocItens = new Int32Array(dentro * 2)
     if (!this.ocPos || this.ocPos.length < nP) this.ocPos = new Int32Array(nP)
-    const pos = this.ocPos
+    const pos = this.ocPos, it = this.ocItens
     pos.set(ini.subarray(0, nP))
-    for (let i = 0; i < e.hi; i++) { const b = e.camada[i]; if (b >= 0 && e.tipo[i] !== T_VAZIO) this.ocItens[pos[b]++] = i }
+    for (let i = 0; i < hi; i++) { const b = cam[i]; if (b >= 0 && tp[i] !== T_VAZIO) it[pos[b]++] = i }
   }
 
   /** zumbis da rua por bloco de 4x4 celulas (12 m): mira de helicoptero e IA */

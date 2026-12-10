@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { gerarCidade, type MapaCompacto } from './mapa.ts'
 import { Simulacao } from './sim.ts'
 import { FASE_COMBATE, TIME_EXERCITO, TIME_ZUMBI } from './mundo.ts'
-import { A_C4, A_ESPINHOS, ATRASO_ESPINHOS, A_HOLOFOTE, A_MINAS, ARMADILHAS, CICLO, CUSTO, G_AGUA, G_LIVRE, G_MURO, GUARNICOES, HOLD, MELHORIAS, NIVEL, T_ZUMBI } from './constantes.ts'
+import { A_C4, A_ESPINHOS, ATRASO_ESPINHOS, A_HOLOFOTE, A_MINAS, ARMADILHAS, CICLO, CUSTO, MURO_AVULSO, G_AGUA, G_LIVRE, G_MURO, GUARNICOES, HOLD, MELHORIAS, NIVEL, T_ZUMBI } from './constantes.ts'
 import { atrasoNaCelula, luzDoDia } from './armadilhas.ts'
 
 const base = (extra: Partial<MapaCompacto> = {}): MapaCompacto => ({ versao: 1, nome: 't', largura: 400, altura: 400, predios: [], ruas: [], agua: [], rios: [], pontes: [], populacaoSugerida: 0, focos: [], ...extra })
@@ -192,7 +192,7 @@ describe('infraestrutura e loadout', () => {
     const din = m.jogadores[0].dinheiro
     s.aplicar({ j: 0, k: 'muro', a: [100, 200, 160, 200] })
     expect(g.tipo[g.cel(130, 200)]).toBe(G_MURO)
-    expect(din - m.jogadores[0].dinheiro).toBe(60 * 12)
+    expect(din - m.jogadores[0].dinheiro).toBe(60 * MURO_AVULSO.porM)
     expect(s.estruturas()!.muros.length).toBeGreaterThan(0)
     // portao so em muro de zona
     s.aplicar({ j: 0, k: 'portao', a: [130, 200] })

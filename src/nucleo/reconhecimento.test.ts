@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MapaCompacto } from './mapa.ts'
 import { Simulacao } from './sim.ts'
 import { FASE_COMBATE, TIME_EXERCITO } from './mundo.ts'
-import { OCULTO_EXERCITO, T_CIVIL } from './constantes.ts'
+import { CICLO, OCULTO_EXERCITO, PASSOS_POR_S, T_CIVIL } from './constantes.ts'
 import { Q_SAINDO } from './esquadroes.ts'
 import { entrarPredio } from './predios.ts'
 
@@ -140,5 +140,19 @@ describe('tela do exercito', () => {
     dronePassa(s, 208, 208)
     s.escreverPosicoes(pos, cor)
     expect(cor[z3] & OCULTO_EXERCITO).toBe(0)
+  })
+
+  it('zumbi no teto: visto de dia (satelite), oculto a noite sem soldado nem drone', () => {
+    const s = sim(mapa([predio(200, 200)])), m = s.m
+    m.fase = FASE_COMBATE
+    const [zt] = dentro(s, 0, 6, 1) // teto do predio de 6 andares
+    const [z5] = dentro(s, 0, 5, 1) // ultimo andar coberto
+    const pos = new Int16Array(m.e.hi * 3), cor = new Uint8Array(m.e.hi)
+    s.escreverPosicoes(pos, cor)
+    expect(cor[zt] & OCULTO_EXERCITO).toBe(0)
+    expect(cor[z5] & OCULTO_EXERCITO).toBe(OCULTO_EXERCITO)
+    m.passo = (CICLO.dia + CICLO.tarde + 60) * PASSOS_POR_S // noite
+    s.escreverPosicoes(pos, cor)
+    expect(cor[zt] & OCULTO_EXERCITO).toBe(OCULTO_EXERCITO)
   })
 })
