@@ -37,12 +37,16 @@ export interface Batida {
   pe?: boolean
   /** ao comecar (abrir aba, etc.) */
   antes?: () => void
+  /** sem trava: o jogador joga livre enquanto a batida espera (as de fecho, que duram minutos) */
+  livre?: boolean
 }
 
 type Estado = 'quieto' | 'digitando' | 'lendo' | 'esperando' | 'ok' | 'comentando'
 
 const CPS = 48 // letras por segundo
 const ESPERA_FALA = 22000 // ms entre falas reativas
+/** eventos que a trava do roteiro filtra (pointerup/move ficam livres: um arraste ja comecado termina) */
+const TRAVADOS = ['pointerdown', 'click', 'dblclick', 'contextmenu', 'keydown'] as const
 
 export class Guia {
   readonly lado: Lado
@@ -103,6 +107,7 @@ export class Guia {
     pai.append(this.marca, this.anel, this.raiz)
     pai.classList.add('com-guia')
     this.raiz.addEventListener('click', (ev) => this.clique(ev))
+    for (const t of TRAVADOS) document.addEventListener(t, this.trava, true)
     this.raf = requestAnimationFrame(this.quadro)
   }
 
@@ -148,6 +153,7 @@ export class Guia {
   }
 
   destruir(): void {
+    for (const t of TRAVADOS) document.removeEventListener(t, this.trava, true)
     cancelAnimationFrame(this.raf)
     this.retomar()
     this.raiz.remove(); this.anel.remove(); this.marca.remove()
@@ -296,13 +302,84 @@ export class Guia {
     this.posMarca(b?.alvo?.mundo?.() ?? null)
   }
 
-  private posAnel(a: Alvo | undefined): void {
+  /** o elemento de tela que a batida aponta (null se nao ha ou se a arvore aberta o cobre) */
+  private alvoEl(a: Alvo | undefined): Element | null {
     let el: Element | null = null
     if (a?.sel) { const s = typeof a.sel === 'function' ? a.sel() : a.sel; if (s) el = this.pai.querySelector(s) }
     if (!el && a?.botao) el = this.botao(a.botao)
     // com a arvore aberta por cima, so aponta o que esta dentro dela
     const arv = this.pai.querySelector('.arvore')
     if (el && arv && !arv.classList.contains('oculto') && !arv.contains(el)) el = null
+    return el
+  }
+
+  // ------------------------------------------------------------------ trava do roteiro
+
+  /*
+   * Ordem do dono: no roteiro o jogador so faz o que o guia pede (antes dava para fechar a arvore
+   * enquanto a Capita falava dela). Enquanto a batida espera, so respondem: o balao, o elemento
+   * apontado, e o mapa e os paineis da ferramenta quando a fala pede o mapa (botao ou ponto no
+   * mundo). Batida so de fala (ou a reacao de acerto): toque em qualquer lugar segue a conversa.
+   * Sem elemento para apontar, a trava abre (nunca prende o jogador).
+   */
+  private trava = (ev: Event): void => {
+    if (!this.emRoteiro || this.estado === 'quieto') return
+    const b = this.fila[this.k]
+    const soFala = !b.espera || this.estado === 'ok'
+    if (b.livre && !soFala) return
+    const alvo = soFala ? null : this.alvoEl(b.alvo)
+    if (!soFala && !alvo && (b.alvo?.sel || b.alvo?.botao) && !b.alvo?.mundo) return
+    if (ev instanceof KeyboardEvent) {
+      if (soFala) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopImmediatePropagation(); this.seguirConversa() }
+        else if (ev.key !== 'F3') ev.stopImmediatePropagation()
+        return
+      }
+      if (!this.teclaPermitida(ev, alvo, b)) { ev.stopImmediatePropagation(); ev.preventDefault() }
+      return
+    }
+    const t = ev.target instanceof Element ? ev.target : null
+    if (!t) return
+    if (this.raiz.contains(t)) return
+    if (soFala) {
+      ev.stopImmediatePropagation(); ev.preventDefault()
+      if (ev.type === 'click') this.seguirConversa()
+      return
+    }
+    if (alvo?.contains(t)) return
+    const mapa = !!(b.alvo?.botao || b.alvo?.mundo)
+    if (mapa && (t === this.jogo.cena.canvas || t.closest('.painel, .inspetor'))) return
+    ev.stopImmediatePropagation(); ev.preventDefault()
+    if (ev.type === 'pointerdown') this.chamar()
+  }
+
+  /** teclado na batida que espera: so o atalho do alvo ([1], [↵]...), Esc da ferramenta e Espaco na velocidade */
+  private teclaPermitida(ev: KeyboardEvent, alvo: Element | null, b: Batida): boolean {
+    if (ev.key === 'F3') return true
+    if (ev.key === 'Escape') return !!b.alvo?.botao
+    if (ev.key === ' ') return !!alvo?.matches('.vel')
+    const tk = alvo?.querySelector('.tk')?.textContent?.replace(/[[\]]/g, '')
+    if (!tk) return false
+    if (tk === '↵') return ev.key === 'Enter'
+    return ev.key.toUpperCase() === tk.toUpperCase()
+  }
+
+  /** toque fora do balao numa batida de fala: como tocar no balao */
+  private seguirConversa(): void {
+    if (this.digitando) { this.mostradas = this.letras; this.pintar(); this.fimDigitar(); return }
+    if (this.estado === 'lendo' || this.estado === 'ok') this.avancar()
+  }
+
+  /** toque barrado: o balao e o anel piscam para lembrar o que falta */
+  private chamar(): void {
+    for (const e of [this.raiz, this.anel]) { e.classList.remove('chama'); void e.offsetWidth; e.classList.add('chama') }
+    clearTimeout(this.tChama)
+    this.tChama = window.setTimeout(() => { this.raiz.classList.remove('chama'); this.anel.classList.remove('chama') }, 750)
+  }
+  private tChama = 0
+
+  private posAnel(a: Alvo | undefined): void {
+    const el = this.alvoEl(a)
     const r = el?.getBoundingClientRect()
     if (!r || r.width < 2 || r.height < 2) { this.anel.classList.add('oculto'); return }
     const raiz = this.pai.getBoundingClientRect()

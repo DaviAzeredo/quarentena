@@ -86,5 +86,20 @@ function unico(svg: string): string {
 
 export interface Personagem { nome: string; cargo: string; retrato: string; classe: string }
 
-export const INES: Personagem = { nome: 'Capitã Inês Ribeiro', cargo: 'Comando da Quarentena · rádio', get retrato() { return unico(RETRATO_INES) }, classe: 'ines' }
-export const MATRIZ: Personagem = { nome: 'A Matriz', cargo: 'consciência da colmeia', get retrato() { return unico(RETRATO_MATRIZ) }, classe: 'matriz' }
+/*
+ * Retratos em foto, entregues pelo David (2026-12-10): `public/retratos/*.webp`, 256 e 512 px.
+ * Por cima vai o quadro da transmissao: varredura e chiado (Ines, radio) ou brilho que pulsa
+ * (Matriz). Falando (`.fala` no pai), a Ines ganha a barra de audio e a Matriz brilha mais.
+ * Os SVG acima ficam de reserva por baixo: imagem que nao carrega (alt vazio) some e mostra o
+ * desenho. Sem `onerror` inline: a CSP do build bloqueia script inline.
+ */
+const BASE = import.meta.env?.BASE_URL ?? './'
+function foto(classe: 'ines' | 'matriz', nome: string, svg: string): string {
+  const src = `${BASE}retratos/${classe}.webp`, src2 = `${BASE}retratos/${classe}@2x.webp`
+  return `<div class="retrato foto ${classe}" role="img" aria-label="${nome}"><div class="reserva">${unico(svg)}</div>`
+    + `<img src="${src}" srcset="${src} 1x, ${src2} 2x" alt="" draggable="false" decoding="async">`
+    + `<i class="varre"></i><i class="onda"><b></b><b></b><b></b><b></b></i></div>`
+}
+
+export const INES: Personagem = { nome: 'Capitã Inês Ribeiro', cargo: 'Comando da Quarentena · rádio', get retrato() { return foto('ines', 'Capitã Inês Ribeiro', RETRATO_INES) }, classe: 'ines' }
+export const MATRIZ: Personagem = { nome: 'A Matriz', cargo: 'consciência da colmeia', get retrato() { return foto('matriz', 'A Matriz', RETRATO_MATRIZ) }, classe: 'matriz' }

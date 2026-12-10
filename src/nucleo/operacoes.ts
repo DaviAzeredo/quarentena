@@ -10,7 +10,7 @@
  * A carga so e gasta depois de toda validacao. A conversao de zumbi em civil acontece num ponto
  * fixo do passo (passoOperacoes), nunca no laco dos zumbis: hash e LOD contam com tipo estavel.
  */
-import { C_ABRIGADO, C_PANICO, CEL, DT, G_FOGO, G_LIVRE, GUARNICOES, G_METRALHADORA, OPS, S_POSTO, T_CIVIL, T_SOLDADO, T_ZUMBI, T_VAZIO } from './constantes.ts'
+import { C_ABRIGADO, C_PANICO, CEL, DT, G_FOGO, G_LIVRE, GUARNICOES, G_METRALHADORA, HP, NIVEL, OPS, S_POSTO, T_CIVIL, T_SOLDADO, T_ZUMBI, T_VAZIO } from './constantes.ts'
 import { FASE_COMBATE, TIME_EXERCITO, type Mundo } from './mundo.ts'
 import { ARVORE, HABILIDADES, cargas, gastarCarga } from './arvore.ts'
 import { esquadraoNaRua, novoEsquadrao } from './esquadroes.ts'
@@ -36,7 +36,15 @@ function paraquedistas(m: Mundo, j: number, x: number, y: number): boolean {
   if (!(Number.isFinite(x) && Number.isFinite(y))) return false
   const gu = esquadraoNaRua(m, j, x, y, 0, true)
   if (!gu) return false
+  // elite: nao e a tropa de 800 de graca. Nivel cheio, colete (vida em dobro), mais pentes, e a
+  // tatica conta cada um por OPS.para.peso (encara horda maior, so caca)
+  const P = OPS.para
   gu.investido = 0
+  gu.elite = true
+  gu.nivel = P.nivel
+  gu.municao = Math.round(GUARNICOES[0].pente * NIVEL.pente[P.nivel - 1])
+  gu.pentes += P.pentes
+  for (const i of gu.soldados) m.e.hp[i] = HP.soldado * P.vida
   return true
 }
 

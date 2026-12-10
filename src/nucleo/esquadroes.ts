@@ -1,4 +1,4 @@
-import { C_PANICO, CEL, G_LIVRE, GUARNICOES, HP, INF, NIVEL, S_POSTO, S_SUBINDO, SINALIZADOR, T_CIVIL, T_SOLDADO, T_ZUMBI, VEL, U_PENTES } from './constantes.ts'
+import { C_PANICO, CEL, G_LIVRE, GUARNICOES, HP, INF, NIVEL, OPS, S_POSTO, S_SUBINDO, SINALIZADOR, T_CIVIL, T_SOLDADO, T_ZUMBI, VEL, U_PENTES } from './constantes.ts'
 import { iluminado, visaoSemLuz } from './armadilhas.ts'
 import { CampoJanela, calcularJanela, descerJanela } from './campo.ts'
 import { FASE_COMBATE, TIME_EXERCITO, type Guarnicao, type Mundo } from './mundo.ts'
@@ -45,6 +45,9 @@ const RAIO_TOMADO = 50
 const d2 = (x: number, y: number) => x * x + y * y
 
 export function ehMovel(tipo: number): boolean { return tipo === 0 }
+
+/** quantos soldados cada um vale na tatica: o paraquedista de elite encara horda maior */
+export function peso(gu: Guarnicao): number { return gu.elite ? OPS.para.peso : 1 }
 
 /** novo esquadrao na rua (preparacao: aparece; combate: desembarca de paraquedas no ponto) */
 export function criarEsquadrao(m: Mundo, j: number, x: number, y: number): boolean { return !!esquadraoNaRua(m, j, x, y, GUARNICOES[0].custo, true) }
@@ -257,6 +260,8 @@ function decidir(m: Mundo, gu: Guarnicao): void {
   const g = m.grade
   const [cx, cy, nRua] = centro(m, gu)
   const nTotal = gu.soldados.length
+  // forca na conta da tatica (paraquedista de elite vale OPS.para.peso soldados)
+  const forca = nTotal * peso(gu)
   if (gu.posturaAte > 0 && m.passo >= gu.posturaAte) fecharPostura(m, gu)
   // limpando: o esquadrao varre andar por andar, do mais baixo ainda nao visto vazio (o que sabe vem do
   // catalogo: soldado no andar ou drone; ver reconhecimento.ts)
@@ -275,7 +280,7 @@ function decidir(m: Mundo, gu: Guarnicao): void {
       const sair = () => { gu.modo = Q_SAINDO; gu.limpar = 0; gu.dx = pr.cx; gu.dy = pr.cy; gu.proxPatrulha = m.passo }
       if (semMunicao(gu) && gu.municao === 0 && !naZona) { sair(); return }
       // achou mais zumbis do que soldados nos andares que viu: desiste e sai (nao sabia antes de entrar)
-      if (m.rec.conhecidos(gu.predio, gu.limpaDesde) > nTotal) { sair(); gu.abortos++; return }
+      if (m.rec.conhecidos(gu.predio, gu.limpaDesde) > forca) { sair(); gu.abortos++; return }
       if (semZumbi) { if (gu.calmo > m.emPassos(3)) sair() }
       else gu.calmo = 0
       return
@@ -332,7 +337,7 @@ function decidir(m: Mundo, gu: Guarnicao): void {
       else if (gu.patrulha && !gu.escolta && !gu.reabastecer && gu.origem === 0 && gu.calmo > m.emPassos(30)) { gu.calmo = m.emPassos(3) + 2; patrulhar(m, gu, cx, cy) }
     }
     // civis em panico em volta e zona para onde ir: escolta (passo mais lento, os civis seguem o soldado)
-    if ((gu.modo === Q_PARADO || (gu.modo === Q_MOVENDO && gu.patrulha)) && !gu.escolta && !gu.reabastecer && m.fase === FASE_COMBATE && zn === 0 && (m.passo & 3) < 2 && civisEmPanico(m, cx, cy) >= ESCOLTA_MIN) {
+    if (!gu.elite && (gu.modo === Q_PARADO || (gu.modo === Q_MOVENDO && gu.patrulha)) && !gu.escolta && !gu.reabastecer && m.fase === FASE_COMBATE && zn === 0 && (m.passo & 3) < 2 && civisEmPanico(m, cx, cy) >= ESCOLTA_MIN) {
       // so zona perto (o civil em panico cansa e se acalma longe do perigo; escolta de 1 km tirava a tropa da caca)
       const c = celulaDaZona(m, gu.dono, cx, cy)
       if (c >= 0 && d2(g.centroX(c) - cx, g.centroY(c) - cy) < ESCOLTA_MAX * ESCOLTA_MAX) { irPara(m, gu, c); gu.escolta = 1; return }
@@ -353,10 +358,10 @@ function decidir(m: Mundo, gu: Guarnicao): void {
     m.versaoEstruturas++
   }
   // escoltando civis ou indo repor: segue andando e atirando, a menos que a horda seja grande demais
-  if (ordem && (gu.escolta || gu.reabastecer === 1) && z <= nTotal * 2) { gu.ax = gu.dx; gu.ay = gu.dy; return }
+  if (ordem && (gu.escolta || gu.reabastecer === 1) && z <= forca * 2) { gu.ax = gu.dx; gu.ay = gu.dy; return }
   gu.escolta = 0
   // 1) vantagem numerica: horda muito maior que o esquadrao -> recua para perto de amigos
-  if (z > nTotal * 4) {
+  if (z > forca * 4) {
     // pressao alta: tenta altura antes de fugir
     const p = predioAlto(m, cx, cy, 35)
     if (p >= 0) { gu.modo = Q_ABRIGANDO; gu.predio = p; gu.andar = Math.min(3, g.predios[p].andares); gu.calmo = 0; gu.dMelhor = Infinity; gu.tMelhor = m.passo; return }
@@ -364,7 +369,7 @@ function decidir(m: Mundo, gu: Guarnicao): void {
     gu.modo = Q_RECUANDO; gu.ax = rx; gu.ay = ry
     return
   }
-  if (z > nTotal * 2) {
+  if (z > forca * 2) {
     const p = predioAlto(m, cx, cy, 25)
     if (p >= 0) { gu.modo = Q_ABRIGANDO; gu.predio = p; gu.andar = Math.min(3, g.predios[p].andares); gu.calmo = 0; gu.dMelhor = Infinity; gu.tMelhor = m.passo; return }
   }
@@ -399,7 +404,7 @@ const RAIOS_PATRULHA = [220, 450, 1000]
 /** abrigado: o andar visto ha menos de 10 s conta como sabido agora */
 const FRESCO_S = 10
 function patrulhar(m: Mundo, gu: Guarnicao, cx: number, cy: number): void {
-  const g = m.grade, n = gu.soldados.length
+  const g = m.grade, n = gu.soldados.length * peso(gu)
   // um esquadrao por passo calcula a patrulha (cada uma pode varrer o mapa todo)
   if (m.ultimaPatrulha === m.passo) { gu.proxPatrulha = m.passo + 1; return }
   m.ultimaPatrulha = m.passo
@@ -490,7 +495,7 @@ function patrulhar(m: Mundo, gu: Guarnicao, cx: number, cy: number): void {
       if (v > qn) { qn = v; alvo = c }
     }
   }
-  if (alvo < 0 && m.zonas.some((z) => z.dono === gu.dono && !z.caida)) {
+  if (alvo < 0 && !gu.elite && m.zonas.some((z) => z.dono === gu.dono && !z.caida)) {
     // 3) sem horda: o predio com mais gente em casa (a tropa passando faz evacuar para a zona;
     //    sem zona nao ha para onde evacuar, e o esquadrao ficava escolhendo o predio do lado)
     let pn = 0

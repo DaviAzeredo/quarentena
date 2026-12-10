@@ -88,6 +88,8 @@ export interface Guarnicao {
   /** campo de caminho ate a ancora, recortado na janela que o BFS alcancou; campoLim = limite usado */
   /** blindado (Ramo 3): um veiculo, metralhadora da torreta, nunca entra em predio */
   apc?: boolean
+  /** paraquedistas (Ramo 3): pelotao de elite que so caca (OPS.para) */
+  elite?: boolean
   campo: CampoJanela | null; campoLim?: number; folga?: number; campoCel: number; calmo: number; ameaca: number; zx: number; zy: number
   /** 1..4; quanto ja custou (reembolso); ordem de fogo do morteiro (tiros restantes no ponto); versao da grade do campo */
   nivel: number; investido: number; fogo: number; fx: number; fy: number; campoVer: number

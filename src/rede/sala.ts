@@ -1,5 +1,6 @@
 import type { Comando } from '../nucleo/sim.ts'
 import type { Lote } from './driver.ts'
+import { nomeLimpo } from './convite.ts'
 
 /**
  * Sala de ate 4 jogadores: o host e o relogio e o relay (estrela).
@@ -15,6 +16,7 @@ export type MsgRede =
   | { t: 'boasvindas'; id: number }
   | { t: 'lobby'; membros: MembroSala[]; cfg: ConfigSala }
   | { t: 'time'; time: number }
+  | { t: 'nome'; nome: string }
   | { t: 'inicio'; membros: MembroSala[]; cfg: ConfigSala }
   | { t: 'cmd'; k: string; a: number[] }
   | { t: 'lote'; tick: number; cmds: Comando[] }
@@ -128,7 +130,7 @@ export class Host {
   readonly codigo: string
   constructor(transporte: Transporte, codigo: string, meuTime: number, cfg: ConfigSala) {
     this.transporte = transporte; this.codigo = codigo
-    this.membros = [{ id: 0, time: meuTime, nome: 'Host' }]
+    this.membros = [{ id: 0, time: meuTime, nome: 'Anfitrião' }]
     this.cfg = cfg
   }
 
@@ -140,13 +142,16 @@ export class Host {
         if (m.t === 'oi' && id < 0) {
           id = Math.max(...this.membros.map((x) => x.id)) + 1
           const time = this.membros.filter((x) => x.time === m.time).length < 2 ? m.time : 1 - m.time
-          this.membros.push({ id, time, nome: String(m.nome).slice(0, 16) || 'Jogador ' + id })
+          this.membros.push({ id, time, nome: nomeLimpo(m.nome, 'Jogador ' + (id + 1)) })
           this.conexoes.set(id, c)
           c.enviar({ t: 'boasvindas', id })
           this.lobby()
         } else if (m.t === 'time' && id >= 0 && !this.emJogo) {
           const eu = this.membros.find((x) => x.id === id)
           if (eu && this.membros.filter((x) => x.time === m.time).length < 2) { eu.time = m.time; this.lobby() }
+        } else if (m.t === 'nome' && id >= 0 && !this.emJogo) {
+          const eu = this.membros.find((x) => x.id === id)
+          if (eu) { eu.nome = nomeLimpo(m.nome, eu.nome); this.lobby() }
         } else if (m.t === 'cmd' && id >= 0 && this.emJogo) {
           this.aoComando({ j: this.idx(id), k: String(m.k), a: Array.isArray(m.a) ? m.a.slice(0, 64).map(Number) : [] })
         } else if (m.t === 'ack' && id >= 0) {
@@ -171,6 +176,9 @@ export class Host {
     for (const c of this.conexoes.values()) c.enviar({ t: 'lobby', membros: this.membros, cfg: this.cfg })
     this.aoMudar()
   }
+
+  /** nome do anfitriao (o dele nao passa pela rede) */
+  trocarNome(nome: string): void { this.membros[0].nome = nomeLimpo(nome, this.membros[0].nome); this.lobby() }
 
   trocarTime(time: number): void {
     if (this.membros.filter((x) => x.time === time && x.id !== 0).length < 2) { this.membros[0].time = time; this.lobby() }

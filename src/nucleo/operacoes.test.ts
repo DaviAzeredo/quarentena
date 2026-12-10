@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { MapaCompacto } from './mapa.ts'
 import { Simulacao } from './sim.ts'
 import { FASE_COMBATE, PASSA_CIVIL, PASSA_ZUMBI, TIME_EXERCITO, TIME_ZUMBI } from './mundo.ts'
-import { G_FOGO, G_LIVRE, OPS, T_CIVIL, T_ZUMBI } from './constantes.ts'
+import { G_FOGO, G_LIVRE, HP, OPS, T_CIVIL, T_ZUMBI } from './constantes.ts'
 import { N_ARVORE, R3, R3A1, R3A2, R3B1, R3B2 } from './arvore.ts'
-import { Q_ABRIGANDO, passoEsquadroes } from './esquadroes.ts'
+import { Q_ABRIGANDO, Q_COMBATE, Q_RECUANDO, passoEsquadroes } from './esquadroes.ts'
 
 const predio = (x: number, y: number, a = 6, w = 20) => ({ pts: [x, y, x + w, y, x + w, y + w, x, y + w], andares: a })
 const mapa = (): MapaCompacto => ({
@@ -42,6 +42,42 @@ describe('operacoes especiais (Ramo 3)', () => {
     const d0 = m.jogadores[0].dinheiro
     s.aplicar({ j: 0, k: 'reembolso', a: [m.guarnicoes[0].id] })
     expect(m.jogadores[0].dinheiro).toBe(d0)
+  })
+
+  it('paraquedistas sao elite: nivel cheio, vida em dobro, mais pentes; a tropa comum nao', () => {
+    const s = sim(), m = s.m
+    combate(s)
+    s.aplicar({ j: 0, k: 'tropa', a: [480, 480] })
+    s.aplicar({ j: 0, k: 'ops', a: [0, 480, 520] })
+    const [comum, para] = m.guarnicoes
+    expect(comum.elite).toBeFalsy()
+    expect(para.elite).toBe(true)
+    expect(para.nivel).toBe(OPS.para.nivel)
+    expect(comum.nivel).toBe(1)
+    expect(m.e.hp[para.soldados[0]]).toBe(HP.soldado * OPS.para.vida)
+    expect(m.e.hp[comum.soldados[0]]).toBe(HP.soldado)
+    expect(para.pentes).toBe(comum.pentes + OPS.para.pentes)
+    expect(para.municao).toBeGreaterThan(comum.municao)
+    expect(s.unidade(para.id, false).elite).toBe(true)
+  })
+
+  it('horda de 40 longe de predio: a tropa comum recua, o paraquedista segura e luta', () => {
+    const modo = (ops: boolean): Set<number> => {
+      const s = sim(), m = s.m
+      combate(s)
+      if (ops) s.aplicar({ j: 0, k: 'ops', a: [0, 480, 480] })
+      else s.aplicar({ j: 0, k: 'tropa', a: [480, 480] })
+      const gu = m.guarnicoes[0]
+      for (let k = 0; k < 40; k++) { const z = m.criarZumbi(470 + (k % 10) * 1.5, 450 + Math.floor(k / 10) * 1.5, -1); m.e.timer[z] = 30000 }
+      m.contarPopulacao()
+      const vistos = new Set<number>()
+      for (let t = 0; t < 40; t++) { s.passoMundo(); vistos.add(gu.modo) }
+      return vistos
+    }
+    expect(modo(false).has(Q_RECUANDO)).toBe(true)
+    const elite = modo(true)
+    expect(elite.has(Q_RECUANDO)).toBe(false)
+    expect(elite.has(Q_COMBATE)).toBe(true)
   })
 
   it('incendiario: linha que zumbi nao atravessa, queima quem estava nela e apaga', () => {

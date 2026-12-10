@@ -120,6 +120,8 @@ export interface Unidade {
   bordaX: number; bordaY: number; frenteX: number; frenteY: number
   /** blindado do Ramo 3 (um veiculo) */
   apc: boolean
+  /** paraquedistas do Ramo 3 (elite) */
+  elite: boolean
 }
 
 export class Simulacao {
@@ -435,6 +437,7 @@ export class Simulacao {
       area: st.area, fogo: gu.fogo, precoNivel: precoNivel(m, gu), reembolso: valorReembolso(m, gu), precoPente: precoPente(m, gu),
       alvoX, alvoY,
       apc: !!gu.apc,
+      elite: !!gu.elite,
       bordaX: gu.borda ? gu.borda.x : NaN, bordaY: gu.borda ? gu.borda.y : NaN, frenteX: gu.borda ? gu.borda.nx : NaN, frenteY: gu.borda ? gu.borda.ny : NaN,
     }
   }

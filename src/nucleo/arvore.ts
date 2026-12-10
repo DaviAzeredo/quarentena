@@ -33,7 +33,7 @@ export const ARVORE: NoArvore[] = [
   { ramo: 1, pai: R2A1, tipo: 'unidade', custo: 5, nome: 'Obus de Telhado', desc: 'Libera o Obus: alcança o mapa inteiro, com zona cega perto.' },
   { ramo: 1, pai: R2, tipo: 'unidade', custo: 3, nome: 'Morteiro', desc: 'Libera o Morteiro: dano em área; arraste sobre prédios para pôr vários.' },
   { ramo: 1, pai: R2B1, tipo: 'unidade', custo: 5, nome: 'Navio de Apoio', desc: 'Libera o Navio: só na água; dispara salvas sobre a maior aglomeração.' },
-  { ramo: 2, pai: -1, tipo: 'ativa', custo: 1, nome: 'Paraquedistas', desc: 'Pelotão autônomo de busca e destruição em qualquer ponto. SP por carga.' },
+  { ramo: 2, pai: -1, tipo: 'ativa', custo: 1, nome: 'Paraquedistas', desc: 'Pelotão de elite: salta em qualquer ponto no nível máximo, vida em dobro, e caça hordas que a tropa comum evitaria. SP por carga.' },
   { ramo: 2, pai: R3, tipo: 'ativa', custo: 2, nome: 'Bombardeio Incendiário', desc: 'Linha de fogo temporária que a horda não atravessa. SP por carga.' },
   { ramo: 2, pai: R3A1, tipo: 'ativa', custo: 3, nome: 'Ataque Aéreo Pesado', desc: 'Demole os prédios numa linha reta e elimina grandes grupos. SP por carga.' },
   { ramo: 2, pai: R3, tipo: 'ativa', custo: 3, nome: 'Blindado (APC)', desc: 'Veículo que patrulha as ruas sozinho com metralhadora. SP por carga.' },

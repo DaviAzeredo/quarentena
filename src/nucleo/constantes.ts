@@ -100,7 +100,9 @@ export const GUARNICOES: StatsGuarnicao[] = [
  */
 /**
  * OPERACOES ESPECIAIS (Ramo 3 da arvore): habilidades com cargas, so no combate.
- *   para     paraquedistas: esquadrao de 8 no ponto, ja patrulhando (nao reembolsa)
+ *   para     paraquedistas: pelotao de elite de 8 no ponto, ja cacando (nao reembolsa). Nivel `nivel`
+ *            ao pousar, vida x`vida`, `pentes` a mais, e na tatica cada um vale `peso` soldados:
+ *            encara horda maior antes de recuar, nao escolta civil nem evacua predio (so caca)
  *   fogo     linha de ate `comp` m, `meia` celulas de cada lado, por `dur` s; queima zumbi que esta nela
  *   pesado   linha de `impactos` explosoes de raio `raio`; derruba todo predio que pegar
  *   apc      blindado: 1 veiculo com vida `vida` e a metralhadora da torreta; so anda na rua
@@ -108,6 +110,7 @@ export const GUARNICOES: StatsGuarnicao[] = [
  *            curando passa a cura por contato (`contato` m) com chance `chance` por s, ate `geracoes`
  */
 export const OPS = {
+  para: { nivel: 4, vida: 2, pentes: 4, peso: 3 },
   fogo: { comp: 200, meia: 1, dur: 40, danoPorS: 40 },
   pesado: { comp: 260, impactos: 10, raio: 16, dano: 3000 },
   apc: { vida: 3000 },

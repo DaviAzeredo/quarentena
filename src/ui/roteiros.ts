@@ -141,7 +141,7 @@ function nivel1Exercito(c: Ctx): Batida[] {
       reage: 'Paraquedas abertos!',
     },
     {
-      min: 9000, alvo: { sel: '.topo' },
+      min: 9000, livre: true, alvo: { sel: '.topo' },
       fala: () => `A barra no alto conta os civis vivos: termine acima de <b>${Math.round((j.hud?.metaVivos ?? 0.15) * 100)}%</b>. Mande os esquadrões atrás da maior horda e repita os Paraquedistas quando recarregarem. Câmbio, desligo.`,
       espera: (h) => h.seguros > 0 || h.fase !== FASE_COMBATE,
     },
@@ -230,7 +230,7 @@ function nivel1Horda(c: Ctx): Batida[] {
       reage: 'Ninguém se esconde de nós.',
     },
     {
-      min: 9000,
+      min: 9000, livre: true,
       fala: () => `Derrube os vivos abaixo de <b>${Math.round((j.hud?.metaVivos ?? 0.2) * 100)}%</b> antes do fim, ou não deixe ninguém. Vença, e o próximo lugar nos dá mais SP.`,
       espera: (h) => h.infectados > 0 || h.fase !== FASE_COMBATE,
     },

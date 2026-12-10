@@ -22,6 +22,7 @@ import type { Hud } from './nucleo/sim.ts'
 import { Relogio, type Lote } from './rede/driver.ts'
 import { Host, TransporteLocal, TransportePeer, codigoAleatorio, type ConfigSala, type Conexao, type MembroSala, type MsgRede, type Transporte } from './rede/sala.ts'
 import { NIVEIS, configDe, nivel, salaDoNivel } from './niveis.ts'
+import { conviteDaUrl, linkDaSala, modoDaSala, nomeLimpo } from './rede/convite.ts'
 import { LADOS, Perfis, armazemDoNavegador, type Lado } from './perfil.ts'
 
 const canvas = document.getElementById('c') as HTMLCanvasElement
@@ -227,7 +228,7 @@ function mostrarMenu(): void {
       <p><b>${g.nome}</b><br>${falaDoMenu(lado)}</p>${p.apresentado ? '' : '<button id="m-ok">Entendi</button>'}</div>
     <div class="escada">${cards}</div>
     <p class="mini m-totais">${t.partidas ? `${t.partidas} partida${t.partidas === 1 ? '' : 's'} · ${t.vitorias} vitória${t.vitorias === 1 ? '' : 's'} · ${fmtMin(Math.round(t.segundos / 60) * 60)} jogados` : 'Seu progresso fica salvo neste aparelho.'}</p>
-    <div class="linha"><button id="m-on">${icone('online')} Online · até 2 × 2</button><button id="m-perfil">${icone('perfil')} Perfil</button><button id="m-tela">${icone('tela')} Tela cheia</button></div>
+    <div class="linha"><button id="m-on">${icone('online')} Jogar com amigos</button><button id="m-perfil">${icone('perfil')} Perfil</button><button id="m-tela">${icone('tela')} Tela cheia</button></div>
     <p class="mini">Celular deitado. Arraste para mover, pinça para zoom, dois dedos na vertical para inclinar.</p>
   </div>`
   // a fala do guia no menu para de mexer a boca depois de um tempo
@@ -282,90 +283,174 @@ function menuPerfil(): void {
 const TOQUE = matchMedia('(hover: none) and (pointer: coarse)').matches
 // Ao entrar em tela cheia a pagina muda de tamanho (e gira) entre o toque e o clique que o
 // celular gera dele; o clique cai no que estiver ali DEPOIS, por exemplo o card de um nivel, e a
-// partida comecava sozinha. O toque que entra em tela cheia so faz isso: o clique dele e engolido.
+// partida comecava sozinha. So quando a tela muda DE FATO (fullscreenchange/resize logo depois do
+// pedido) os cliques dos 500 ms seguintes sao engolidos; onde a tela cheia e recusada (webview,
+// permissao) nada e engolido, e o clique que chega antes do salto vai para o que o dedo tocou.
+let pedidoAte = 0
 let engolirCliqueAte = 0
+const saltou = (): void => { if (performance.now() < pedidoAte) { pedidoAte = 0; engolirCliqueAte = performance.now() + 500 } }
+document.addEventListener('fullscreenchange', saltou)
+window.addEventListener('resize', saltou)
 document.addEventListener('click', (e) => {
-  if (performance.now() < engolirCliqueAte) { e.stopPropagation(); e.preventDefault() }
+  if (performance.now() < engolirCliqueAte) { e.stopImmediatePropagation(); e.preventDefault() }
 }, true)
 if (TOQUE) window.addEventListener('pointerup', () => telaCheia(true))
 
 function telaCheia(doToque = false): void {
   const el = document.documentElement
   if (document.fullscreenElement || !el.requestFullscreen) return
-  if (doToque) engolirCliqueAte = performance.now() + 700
+  if (doToque) pedidoAte = performance.now() + 1000
   el.requestFullscreen({ navigationUI: 'hide' })
     .then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape').catch(() => {}))
-    .catch(() => { engolirCliqueAte = 0 })
+    .catch(() => { pedidoAte = 0 })
 }
 
+// --------------------------- partida com amigos (sala + link de convite) ---------------------------
+
+const CHAVE_NOME = 'quarentena.nome'
+function meuNome(): string { try { return localStorage.getItem(CHAVE_NOME) ?? '' } catch { return '' } }
+function guardarNome(n: string): void { try { localStorage.setItem(CHAVE_NOME, n) } catch { /* modo privado */ } }
+
 function menuOnline(): void {
-  // o host escolhe entre os niveis que ja liberou (em qualquer lado)
+  // quem cria a sala escolhe entre os niveis que ja liberou (em qualquer lado)
   const lib = Math.max(perfis.p.liberado.exercito, perfis.p.liberado.horda)
   const opNiveis = NIVEIS.filter((n) => n.n <= lib).map((n) => `<option value="${n.n}">Nível ${n.n} · ${n.nome} · ${n.sp} SP</option>`).join('')
   menu.innerHTML = `<div class="m-fundo">${FUNDO_MENU}</div><div class="cartao"><span class="hud-cod">SYS.SEC // RJ-01</span>
-    <h2>Online</h2>
-    <label>Conexão <select id="o-tr"><option value="peer">Internet (WebRTC)</option><option value="local">Abas deste aparelho (teste)</option></select></label>
+    <h2>Jogar com amigos</h2>
+    <p class="mini">Crie a sala e mande o link para um ou mais amigos (até 4 pessoas). No mesmo lado, vocês jogam juntos contra a IA; em lados opostos, uns contra os outros.</p>
+    <label>Seu nome <input id="o-nome" maxlength="16" placeholder="Como os amigos te veem" value="${nomeLimpo(meuNome(), '')}"></label>
     <label>Seu lado <select id="o-time"><option value="0">Exército</option><option value="1">Horda</option></select></label>
-    <label>Nível (quem cria a sala escolhe) <select id="o-nivel">${opNiveis}</select></label>
-    <div class="linha"><button id="o-criar" class="grande">Criar sala</button></div>
-    <div class="linha"><input id="o-cod" placeholder="CÓDIGO" maxlength="5" autocapitalize="characters"><button id="o-entrar">Entrar</button></div>
-    <p class="mini">Internet usa o broker público do PeerJS (0.peerjs.com) só para o aperto de mão. Nenhum dado seu é enviado, só o código da sala.</p>
+    <label>Nível <select id="o-nivel">${opNiveis}</select></label>
+    <label>Conexão <select id="o-tr"><option value="peer">Internet</option><option value="local">Abas deste aparelho (teste)</option></select></label>
+    <div class="linha"><button id="o-criar" class="grande">Criar sala e convidar</button></div>
+    <div class="linha"><input id="o-cod" placeholder="CÓDIGO" maxlength="5" autocapitalize="characters"><button id="o-entrar">Entrar com código</button></div>
+    <p class="mini">A internet usa o servidor público do PeerJS (0.peerjs.com) só para os aparelhos se acharem; depois o jogo vai direto entre vocês. Só o código da sala e o nome escolhido trafegam.</p>
     <button id="o-volta">Voltar</button></div>`
   ;(document.getElementById('o-nivel') as HTMLSelectElement).value = String(lib)
-  const tr = (): Transporte => ((document.getElementById('o-tr') as HTMLSelectElement).value === 'local' ? new TransporteLocal() : new TransportePeer())
+  const local = () => (document.getElementById('o-tr') as HTMLSelectElement).value === 'local'
   const time = () => Number((document.getElementById('o-time') as HTMLSelectElement).value)
+  const nome = () => { const n = nomeLimpo((document.getElementById('o-nome') as HTMLInputElement).value, ''); guardarNome(n); return n }
   ;(document.getElementById('o-volta') as HTMLButtonElement).onclick = mostrarMenu
-  ;(document.getElementById('o-criar') as HTMLButtonElement).onclick = async () => {
-    const cfg = salaDoNivel(Number((document.getElementById('o-nivel') as HTMLSelectElement).value))
-    const host = new Host(tr(), codigoAleatorio(), time(), cfg)
-    try { await host.abrir() } catch (e) { alert('Falha ao abrir sala: ' + e); return }
-    const desenhar = () => lobby(host.codigo, host.membros, 0, true, (t) => host.trocarTime(t), () => {
-      host.comecar()
-      telaCheia()
-      iniciarPartida(host.cfg, host.membros, 0, 'host', host)
-    }, host.cfg)
-    host.aoMudar = desenhar
-    desenhar()
-  }
-  ;(document.getElementById('o-entrar') as HTMLButtonElement).onclick = async () => {
+  ;(document.getElementById('o-criar') as HTMLButtonElement).onclick = () => criarSala(salaDoNivel(Number((document.getElementById('o-nivel') as HTMLSelectElement).value)), time(), local(), nome())
+  ;(document.getElementById('o-entrar') as HTMLButtonElement).onclick = () => {
     const codigo = (document.getElementById('o-cod') as HTMLInputElement).value.trim().toUpperCase()
-    if (codigo.length !== 5) return
-    let meuId = -1
-    let ouvinteLote: ((l: Lote) => void) | null = null
-    const pendentes: Lote[] = []
-    let conexao: Conexao
-    const aoMsg = (m: MsgRede) => {
-      if (m.t === 'boasvindas') meuId = m.id
-      else if (m.t === 'lobby') lobby(codigo, m.membros, meuId, false, (t) => conexao.enviar({ t: 'time', time: t }), () => {}, m.cfg)
-      else if (m.t === 'inicio') {
-        telaCheia()
-        iniciarPartida(m.cfg, m.membros, m.membros.findIndex((x) => x.id === meuId), 'cliente', undefined, conexao, (f) => { ouvinteLote = f; for (const l of pendentes.splice(0)) f(l) })
-      } else if (m.t === 'lote') { const l = { tick: m.tick, cmds: m.cmds }; if (ouvinteLote) ouvinteLote(l); else pendentes.push(l) }
-      else if (m.t === 'desync') console.warn('desync', m.tick)
-      else if (m.t === 'cheia') alert('Sala cheia ou já começou')
-    }
-    try {
-      conexao = await tr().entrar(codigo, aoMsg, () => { if (partidaAtual) alert('Host saiu'); })
-      conexao.enviar({ t: 'oi', nome: 'Jogador', time: time() })
-    } catch (e) { alert('Não conectou: ' + e) }
+    if (codigo.length === 5) entrarNaSala(codigo, local(), time(), nome())
   }
 }
 
-function lobby(codigo: string, membros: MembroSala[], meuId: number, souHost: boolean, trocar: (t: number) => void, comecar: () => void, cfg?: ConfigSala): void {
+function telaEspera(titulo: string, texto: string, voltar = true): void {
   menu.classList.remove('oculto')
-  const lado = (t: number) => (t === TIME_EXERCITO ? '<b class="azul">Exército</b>' : '<b class="verde">Horda</b>')
-  const nv = cfg?.nivel ? nivel(cfg.nivel) : null
   menu.innerHTML = `<div class="m-fundo">${FUNDO_MENU}</div><div class="cartao"><span class="hud-cod">SYS.SEC // RJ-01</span>
-    <h2>Sala <span class="codigo">${codigo}</span></h2>
+    <h2>${titulo}</h2><p>${texto}</p>${voltar ? '<button id="e-volta">Voltar ao menu</button>' : ''}</div>`
+  const b = document.getElementById('e-volta')
+  if (b) b.onclick = () => { history.replaceState(null, '', location.pathname); mostrarMenu() }
+}
+
+async function criarSala(cfg: ConfigSala, time: number, local: boolean, nome: string): Promise<void> {
+  telaEspera('Abrindo a sala…', 'Preparando o link de convite.', false)
+  const host = new Host(local ? new TransporteLocal() : new TransportePeer(), codigoAleatorio(), time, cfg)
+  if (nome) host.membros[0].nome = nome
+  try { await host.abrir() } catch (e) { telaEspera('A sala não abriu', 'Sem conexão com o servidor de salas (' + nomeLimpo(String(e), 'erro') + '). Tente de novo.'); return }
+  const convite = linkDaSala(location.href, host.codigo, local)
+  const desenhar = () => lobby({
+    codigo: host.codigo, membros: host.membros, meuId: 0, souHost: true, cfg: host.cfg, convite,
+    trocarTime: (t) => host.trocarTime(t), trocarNome: (n) => host.trocarNome(n),
+    comecar: () => { host.comecar(); telaCheia(); iniciarPartida(host.cfg, host.membros, 0, 'host', host) },
+    sair: () => { host.fechar(); mostrarMenu() },
+  })
+  host.aoMudar = () => { if (!partidaAtual) desenhar() }
+  desenhar()
+}
+
+async function entrarNaSala(codigo: string, local: boolean, time: number, nome: string): Promise<void> {
+  telaEspera(`Entrando na sala <span class="codigo">${codigo}</span>…`, 'Procurando quem criou a sala.')
+  let meuId = -1
+  let ouvinteLote: ((l: Lote) => void) | null = null
+  const pendentes: Lote[] = []
+  let conexao: Conexao
+  const tr: Transporte = local ? new TransporteLocal() : new TransportePeer()
+  const convite = linkDaSala(location.href, codigo, local)
+  const aoMsg = (m: MsgRede) => {
+    if (m.t === 'boasvindas') { meuId = m.id; history.replaceState(null, '', location.pathname) }
+    else if (m.t === 'lobby') lobby({
+      codigo, membros: m.membros, meuId, souHost: false, cfg: m.cfg, convite,
+      trocarTime: (t) => conexao.enviar({ t: 'time', time: t }), trocarNome: (n) => conexao.enviar({ t: 'nome', nome: n }),
+      sair: () => { conexao.fechar(); tr.fechar(); mostrarMenu() },
+    })
+    else if (m.t === 'inicio') {
+      telaCheia()
+      iniciarPartida(m.cfg, m.membros, m.membros.findIndex((x) => x.id === meuId), 'cliente', undefined, conexao, (f) => { ouvinteLote = f; for (const l of pendentes.splice(0)) f(l) })
+    } else if (m.t === 'lote') { const l = { tick: m.tick, cmds: m.cmds }; if (ouvinteLote) ouvinteLote(l); else pendentes.push(l) }
+    else if (m.t === 'desync') console.warn('desync', m.tick)
+    else if (m.t === 'cheia') telaEspera('Sala cheia', 'Essa sala já tem 4 pessoas ou a partida já começou.')
+  }
+  try {
+    conexao = await tr.entrar(codigo, aoMsg, () => { if (partidaAtual) alert('Quem criou a sala saiu.'); else telaEspera('A sala fechou', 'Quem criou a sala saiu ou fechou o jogo.') })
+    conexao.enviar({ t: 'oi', nome, time })
+  } catch {
+    telaEspera('Sala não encontrada', `Ninguém está com a sala <span class="codigo">${codigo}</span> aberta agora. Confira o link ou peça um novo.`)
+  }
+}
+
+interface Lobby {
+  codigo: string; membros: MembroSala[]; meuId: number; souHost: boolean; cfg?: ConfigSala; convite: string
+  trocarTime: (t: number) => void; trocarNome: (n: string) => void; comecar?: () => void; sair: () => void
+}
+
+function lobby(l: Lobby): void {
+  // o jogador pode estar digitando o nome: nao redesenha por cima do campo em foco
+  const foco = document.activeElement
+  if (foco instanceof HTMLInputElement && foco.id === 'l-nome' && menu.contains(foco)) { atualizarListaLobby(l); return }
+  menu.classList.remove('oculto')
+  const nv = l.cfg?.nivel ? nivel(l.cfg.nivel) : null
+  const eu = l.membros.find((m) => m.id === l.meuId)
+  menu.innerHTML = `<div class="m-fundo">${FUNDO_MENU}</div><div class="cartao sala"><span class="hud-cod">SYS.SEC // RJ-01</span>
+    <h2>Sala <span class="codigo">${l.codigo}</span></h2>
     ${nv ? `<p>Nível ${nv.n} · <b>${nv.nome}</b> · ${nv.sp} SP · ${fmtMin(nv.duracaoS)}</p>` : ''}
-    <ul class="membros">${membros.map((m) => `<li>${m.id === meuId ? '➤ ' : ''}${m.nome} · ${lado(m.time)}</li>`).join('')}</ul>
-    <p class="mini">Até 2 no exército e 2 na horda. Sem exército humano, a IA defende.</p>
-    <div class="linha"><button id="l-exe">Ir para o exército</button><button id="l-zum">Ir para a horda</button></div>
-    ${souHost ? '<button id="l-go" class="grande">Começar</button>' : '<p>Esperando o host começar…</p>'}
+    <div class="convite"><input id="l-link" readonly value="${l.convite}"><button id="l-conv" class="grande">${icone('online')} Convidar</button></div>
+    <p class="mini" id="l-copiado">Mande o link para um ou mais amigos (até 4 pessoas). Quem abrir entra direto na sala.</p>
+    <ul class="membros"></ul>
+    <p class="modo"></p>
+    <label>Seu nome <input id="l-nome" maxlength="16" value="${eu?.nome ?? ''}"></label>
+    <div class="linha"><button id="l-exe" class="azul">Ir para o exército</button><button id="l-zum" class="verde">Ir para a horda</button></div>
+    ${l.souHost ? '<button id="l-go" class="grande">Começar</button>' : '<p>Esperando quem criou a sala começar…</p>'}
+    <button id="l-sair">Sair da sala</button>
   </div>`
-  ;(document.getElementById('l-exe') as HTMLButtonElement).onclick = () => trocar(TIME_EXERCITO)
-  ;(document.getElementById('l-zum') as HTMLButtonElement).onclick = () => trocar(TIME_ZUMBI)
-  if (souHost) (document.getElementById('l-go') as HTMLButtonElement).onclick = comecar
+  atualizarListaLobby(l)
+  ;(document.getElementById('l-exe') as HTMLButtonElement).onclick = () => l.trocarTime(TIME_EXERCITO)
+  ;(document.getElementById('l-zum') as HTMLButtonElement).onclick = () => l.trocarTime(TIME_ZUMBI)
+  ;(document.getElementById('l-sair') as HTMLButtonElement).onclick = l.sair
+  const nomeEl = document.getElementById('l-nome') as HTMLInputElement
+  nomeEl.onchange = () => { const n = nomeLimpo(nomeEl.value, ''); if (n) { guardarNome(n); l.trocarNome(n) } }
+  ;(document.getElementById('l-conv') as HTMLButtonElement).onclick = () => convidar(l.convite, l.codigo)
+  if (l.souHost && l.comecar) (document.getElementById('l-go') as HTMLButtonElement).onclick = l.comecar
+}
+
+/** so a lista e o modo (sem refazer o cartao) */
+function atualizarListaLobby(l: Lobby): void {
+  const lado = (t: number) => (t === TIME_EXERCITO ? '<b class="azul">Exército</b>' : '<b class="verde">Horda</b>')
+  const ul = menu.querySelector('.membros'), modo = menu.querySelector('.modo')
+  if (ul) ul.innerHTML = l.membros.map((m) => `<li>${m.id === l.meuId ? '➤ ' : ''}${nomeLimpo(m.nome, 'Jogador')}${m.id === 0 ? ' (criou a sala)' : ''} · ${lado(m.time)}</li>`).join('')
+  const md = modoDaSala(l.membros)
+  if (modo) modo.innerHTML = md.modo === 'contra'
+    ? '<b>Uns contra os outros:</b> exército de um lado, horda do outro.'
+    : md.modo === 'juntos'
+      ? `<b>Juntos contra a IA:</b> todos no ${md.iaTime === TIME_ZUMBI ? 'exército' : 'lado da horda'}; a IA joga ${md.iaTime === TIME_ZUMBI ? 'a horda' : 'o exército'}.`
+      : `Só você por enquanto. Sem amigo, a IA joga ${md.iaTime === TIME_ZUMBI ? 'a horda' : 'o exército'}.`
+}
+
+/** compartilhar do celular (WhatsApp etc.) ou copiar o link */
+function convidar(link: string, codigo: string): void {
+  const aviso = document.getElementById('l-copiado')
+  const copiado = (ok: boolean) => { if (aviso) aviso.innerHTML = ok ? '<b>Link copiado.</b> Cole na conversa com seus amigos.' : 'Copie o link do campo acima.' }
+  const nav = navigator as Navigator & { share?: (d: ShareData) => Promise<void> }
+  if (nav.share && TOQUE) {
+    nav.share({ title: 'Quarentena', text: `Entra na minha sala do Quarentena (código ${codigo}):`, url: link }).catch(() => {})
+    return
+  }
+  const campo = document.getElementById('l-link') as HTMLInputElement | null
+  navigator.clipboard?.writeText(link).then(() => copiado(true)).catch(() => { campo?.select(); copiado(false) })
+  if (!navigator.clipboard) { campo?.select(); copiado(false) }
 }
 
 mostrarMenu()
@@ -373,6 +458,9 @@ mostrarMenu()
 // atalhos de desenvolvimento (verificacao): ?auto=exercito|horda (mapa e pop livres, nao grava),
 // ?auto=tutorial|tutorial-horda (nivel 1 com o guia completo), ?nivel=N&lado=horda (nivel direto)
 const auto = params.get('auto')
+// link de convite (?sala=CODIGO): entra direto na sala do amigo
+const convite = conviteDaUrl(location.search)
+if (convite && !auto) entrarNaSala(convite.codigo, convite.local, TIME_EXERCITO, nomeLimpo(meuNome(), ''))
 const nivelUrl = Number(params.get('nivel') ?? 0)
 if (auto === 'tutorial-horda' || auto === 'tutorial') iniciarPartida(salaDoNivel(1), [{ id: 0, time: auto === 'tutorial' ? TIME_EXERCITO : TIME_ZUMBI, nome: 'Você' }], 0, 'solo', undefined, undefined, undefined, { registrar: false, guiaCompleto: true })
 else if (import.meta.env.DEV && nivelUrl >= 1 && nivelUrl <= NIVEIS.length) comecarNivel(nivelUrl, params.get('lado') === 'horda' ? 'horda' : 'exercito', false, false)

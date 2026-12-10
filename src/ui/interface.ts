@@ -548,7 +548,9 @@ export class Interface {
       const rm = r > 0 ? Math.max(r, this.recMax.get(f) ?? 0) : 0
       this.recMax.set(f, rm)
       poeEstilo(b, '--recarga', rm > 0 ? (r / rm).toFixed(3) : '0')
-      poeDesligado(b, (!!d.soComb && h.fase !== FASE_COMBATE) || (!!d.soPrep && h.fase !== FASE_PREP))
+      // botao de OPS: quem liga e desliga e a fatia da arvore (carga). Escrever aqui tambem fazia as
+      // duas fatias brigarem em quadros alternados, e o botao sem carga piscava
+      if (d.ops === undefined) poeDesligado(b, (!!d.soComb && h.fase !== FASE_COMBATE) || (!!d.soPrep && h.fase !== FASE_PREP))
     }
   }
 
@@ -678,7 +680,7 @@ export class Interface {
       bomba: `<b>Bombardeio</b> — arraste a linha (até 260 m). Mata tudo: civis, muros e pontes também. Recarga ${RECARGA.bombardeio}s.`,
       heli: `<b>Helicóptero</b> — toque: circula atirando nos maiores grupos. Recarga ${RECARGA.helicoptero}s.`,
       drone: `<b>Drone</b> ${$(DRONE.custo)} — toque para lançar; toques seguintes movem. A varredura (${DRONE.raio} m) revela estaladores.`,
-      op0: `<b>Paraquedistas</b> — toque: um pelotão de 8 salta no ponto e caça a horda sozinho. Gasta 1 carga.`,
+      op0: `<b>Paraquedistas</b> — toque: 8 de elite saltam no ponto já no nível ${OPS.para.nivel}, com vida em dobro e pentes a mais. Só caçam: encaram horda ${OPS.para.peso}x maior que a tropa comum e não param para escoltar. 1 carga.`,
       op1: `<b>Bombardeio incendiário</b> — arraste a linha (até ${OPS.fogo.comp} m): fogo por ${OPS.fogo.dur} s que a horda não atravessa. Queima quem estiver nela. 1 carga.`,
       op2: `<b>Ataque aéreo pesado</b> — arraste a linha (até ${OPS.pesado.comp} m): derruba todo prédio que pegar e quem estiver dentro. 1 carga.`,
       op3: `<b>Blindado</b> — toque na rua: veículo com a metralhadora da torreta que patrulha sozinho. Não entra em prédio. 1 carga.`,
@@ -1046,8 +1048,8 @@ export class Interface {
     for (let k = 0; k < esq.length; k += 9) if (esq[k] === u.id) modo = (NOMES_MODO[esq[k + 4]] ?? '') + ` · ${esq[k + 8]} zumbis a 36 m`
     const onde = u.movel ? (modo || 'Na rua') : `Prédio ${u.predio} · ${u.andar === this.jogo.grade.predios[u.predio]?.andares ? 'teto' : u.andar + 'º andar'}`
     const noite = h.luz < 0.5 ? `<tr><td>Noite</td><td class="ruim">vê ${Math.round(u.alcance * (0.35 + 0.65 * h.luz))} m sem luz</td></tr>` : ''
-    return `<div class="i-topo"><b>${NOME_UNIDADE[u.tipo].toUpperCase()}</b> <span class="nivel">NÍVEL ${u.nivel}/${NIVEL.max}</span><button data-a="x">✕</button></div>
-      <div class="i-linha">${barra(u.hp / HP.soldado, 'vida')} <span>${u.soldados}/${u.soldadosMax} soldados · vida ${Math.round(u.hp)}</span></div>
+    return `<div class="i-topo"><b>${u.elite ? 'PARAQUEDISTAS · ELITE' : NOME_UNIDADE[u.tipo].toUpperCase()}</b> <span class="nivel">NÍVEL ${u.nivel}/${NIVEL.max}</span><button data-a="x">✕</button></div>
+      <div class="i-linha">${barra(u.hp / (HP.soldado * (u.elite ? OPS.para.vida : 1)), 'vida')} <span>${u.soldados}/${u.soldadosMax} soldados · vida ${Math.round(u.hp)}</span></div>
       <table>
         <tr><td>Dano</td><td>${u.dano}</td></tr>
         <tr><td>Cadência</td><td>${u.cadencia.toFixed(1)}/s</td></tr>
