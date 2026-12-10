@@ -199,6 +199,8 @@ export class Interface {
   private inspetor: HTMLElement
   private aviso: HTMLElement
   private botoes = new Map<Ferramenta, HTMLButtonElement>()
+  /** nome de cada jogador (online), pelo indice */
+  nomes: string[] = []
   private defs = new Map<Ferramenta, DefFerr>()
   private velBotoes: HTMLButtonElement[] = []
   private ferramenta: Ferramenta = 'ver'
@@ -330,7 +332,9 @@ export class Interface {
     void CUSTO
     const ver = el('button', 'cam vercmd', `<span class="tk">[Esc]</span>${icone('olho')}<span class="rt">Ver</span>`)
     ver.onclick = () => this.escolher('ver')
-    dir.append(ver, camA, camI, alc, arv, load, pronto)
+    // online: quem ainda nao tocou PRONTO (a preparacao so acaba com todos)
+    const esperando = el('span', 'esperando')
+    dir.append(ver, camA, camI, alc, arv, load, pronto, esperando)
     this.comando.append(esq, centro, dir)
   }
 
@@ -537,6 +541,11 @@ export class Interface {
     const pr = this.comando.querySelector('.pronto') as HTMLButtonElement
     poeDisplay(pr, h.fase === FASE_PREP && eu && !eu.pronto ? '' : 'none')
     const rotPronto = h.jogadores.filter((j) => j.humano).length > 1 ? 'PRONTO' : 'INICIAR'
+    // online, na preparacao: quem falta tocar PRONTO (sem isso o anfitriao nao sabia por que nao comecava)
+    const faltam = h.fase === FASE_PREP && rotPronto === 'PRONTO' ? h.jogadores.map((j, i) => (j.humano && !j.pronto && i !== this.meuIndice ? this.nomes[i] ?? 'Jogador ' + (i + 1) : '')).filter(Boolean) : []
+    const esp = this.comando.querySelector('.esperando') as HTMLElement
+    poeTexto(esp, h.fase !== FASE_PREP || rotPronto !== 'PRONTO' ? '' : faltam.length ? 'Aguardando ' + faltam.join(', ') : eu && !eu.pronto ? 'Todos esperam o seu PRONTO' : '')
+    poeDisplay(esp, esp.textContent ? '' : 'none')
     if (pr.dataset.rot !== rotPronto) { pr.dataset.rot = rotPronto; pr.innerHTML = `<span class="tk">[↵]</span>${icone('play')}<span class="rt">${rotPronto}</span>` }
     const soHost = h.jogadores.filter((j) => j.humano).length > 1 && this.meuIndice !== 0
     for (const b of this.velBotoes) { b.classList.toggle('on', Number(b.dataset.v) === h.velocidade); poeDesligado(b, soHost) }

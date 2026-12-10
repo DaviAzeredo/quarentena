@@ -371,3 +371,17 @@ details summary { cursor: pointer; font-size: 12px; opacity: 0.85; }
   #menu .escada { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
   #menu .sub { display: none; }
 }
+
+/* online: quem falta tocar PRONTO */
+.acoes .esperando { align-self: center; padding: 4px 8px; border: 1px dashed var(--ac); color: var(--ac); background: var(--vidro2); font: 600 12px/1.2 var(--num); text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+
+
+/* pergunta do guia (novato? tutorial?): dois botoes grandes no balao */
+.guia .g-opcoes { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.guia .g-opcoes button { min-height: 40px; padding: 0 16px; font-weight: 700; font-size: 14px; }
+.guia .g-opcoes .g-sim { border-color: var(--ac); color: var(--ac); box-shadow: inset 0 0 0 1px var(--ac); }
+
+
+/* celular: campo de texto do menu em foco sobe para o topo (o teclado cobre a metade de baixo) */
+.campo-topo { position: fixed; top: 8px; left: 8px; right: 8px; z-index: 1000; display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #0b1016; border: 1px solid var(--ac); box-shadow: 0 0 0 100vmax #000c, var(--elev); color: var(--txt); font: 600 14px var(--texto); }
+.campo-topo input { flex: 1; min-width: 0; font: 600 18px var(--texto); min-height: 40px; padding: 0 10px; color: var(--txt); background: #05080b; border: 1px solid var(--ac); border-radius: 4px; outline: none; }

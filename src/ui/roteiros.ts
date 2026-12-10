@@ -5,7 +5,7 @@ import { FASE_COMBATE, FASE_PREP } from '../nucleo/mundo.ts'
 import { CEL, E_HOSPITAL, G_ATIRADOR, PE_DIREITO, PODERES } from '../nucleo/constantes.ts'
 import { H_COLMEIA, H_ESTALADORES, R2, R2A1, R3 } from '../nucleo/arvore.ts'
 import type { Lado } from '../perfil.ts'
-import type { Batida, Guia } from './guia.ts'
+import type { Base, Batida, Guia } from './guia.ts'
 
 /*
  * ROTEIROS dos guias. Nivel 1, primeira vez: o roteiro completo (a Capita Ines no exercito, a
@@ -14,7 +14,9 @@ import type { Batida, Guia } from './guia.ts'
  * Os predicados leem o HUD de verdade (os mesmos do tutorial antigo).
  */
 export interface OlhoGuia { readonly arvoreAberta: boolean; readonly selecionado: boolean }
-export interface Ctx { jogo: Jogo; olho: OlhoGuia; eu: number; guia: Guia; lado: Lado }
+/** partida com amigos: quem esta do meu lado, quem esta contra, quem manda no tempo */
+export interface InfoSala { modo: 'sozinho' | 'juntos' | 'contra'; aliados: string[]; rivais: string[]; host: string; souHost: boolean }
+export interface Ctx { jogo: Jogo; olho: OlhoGuia; eu: number; guia: Guia; lado: Lado; sala?: InfoSala }
 
 // ------------------------------------------------------------------ pontos do mapa para o guia apontar
 
@@ -80,7 +82,7 @@ function nivel1Exercito(c: Ctx): Batida[] {
     { fala: 'Você coordena a defesa. Eu fico no rádio e mostro o caminho. Câmbio.' },
     {
       pe: true, alvo: { sel: noArvore },
-      fala: 'Esta é a árvore pré-missão: <b>10 SP</b> neste nível. Pegue <b>Visão Noturna</b>, <b>Sniper</b> e <b>Paraquedistas</b>, depois <b>Fechar</b>.',
+      fala: () => `Esta é a árvore pré-missão: <b>${j.hud?.sp ?? 10} SP</b> neste nível. Pegue <b>Visão Noturna</b>, <b>Sniper</b> e <b>Paraquedistas</b>, depois <b>Fechar</b>.`,
       espera: (h) => h.jogadores[eu].arvore[R2A1] > 0 && h.jogadores[eu].arvore[R3] > 0 && !c.olho.arvoreAberta,
       reage: 'Bom. Atirador de elite e paraquedistas no time.',
     },
@@ -116,18 +118,20 @@ function nivel1Exercito(c: Ctx): Batida[] {
       espera: (h) => h.especiais.some((s) => s.dono === eu && s.tipo === E_HOSPITAL),
       reage: 'Médicos a postos.',
     },
+    ...(c.sala ? prontoOnline(c, 'Tudo pronto do seu lado. Toque <b>PRONTO</b>: o surto começa quando todos tocarem.', 'Lá vêm eles.') : [
     {
       alvo: { sel: '.acoes .pronto' },
       fala: 'Tudo pronto. Quando você der a ordem, o surto começa. Toque <b>INICIAR</b>.',
-      espera: (h) => h.fase === FASE_COMBATE,
+      espera: (h: Hud) => h.fase === FASE_COMBATE,
       reage: 'Lá vêm eles.',
     },
     {
       alvo: { sel: '.topo .vel' },
       fala: 'Você controla o tempo: <b>⏸</b> pausa, <b>2×</b> e <b>4×</b> aceleram. Troque a velocidade.',
-      espera: (h, b) => h.velocidade !== b.vel,
+      espera: (h: Hud, b: Base) => h.velocidade !== b.vel,
       reage: 'Use isso quando a coisa apertar.',
     },
+    ]),
     {
       alvo: { mundo: sniper },
       fala: 'Toque no seu sniper: o painel mostra vida, munição, alcance e ordens.',
@@ -170,7 +174,7 @@ function nivel1Horda(c: Ctx): Batida[] {
     { fala: 'Esta ilha está cheia de carne quente. Nós te ensinamos a espalhar a fome.' },
     {
       pe: true, alvo: { sel: noArvore },
-      fala: 'Nossa árvore: <b>10 SP</b> aqui. Pegue a <b>Colmeia</b> e a <b>Colônia de Estaladores</b>. Depois <b>Fechar</b>.',
+      fala: () => `Nossa árvore: <b>${j.hud?.sp ?? 10} SP</b> aqui. Pegue a <b>Colmeia</b> e a <b>Colônia de Estaladores</b>. Depois <b>Fechar</b>.`,
       espera: (h) => h.jogadores[eu].arvore[H_ESTALADORES] > 0 && !c.olho.arvoreAberta,
       reage: 'Sim. Os estaladores vão esperar no escuro.',
     },
@@ -193,12 +197,12 @@ function nivel1Horda(c: Ctx): Batida[] {
       espera: (h) => h.colonias.some((x) => x.dono === eu),
       reage: 'O prédio pulsa. É nosso.',
     },
-    {
+    ...(c.sala ? prontoOnline(c, 'Toque <b>PRONTO</b>. A fome começa quando todos tocarem. Cada mordida nos dá <b>🧬 biomassa</b>.', 'Ouça. Estão gritando.') : [{
       alvo: { sel: '.acoes .pronto' },
       fala: 'Agora. Toque <b>INICIAR</b> e a fome começa. Cada mordida nos dá <b>🧬 biomassa</b>.',
-      espera: (h) => h.fase === FASE_COMBATE,
+      espera: (h: Hud) => h.fase === FASE_COMBATE,
       reage: 'Ouça. Estão gritando.',
-    },
+    }]),
     {
       alvo: { botao: 'grito' },
       fala: 'O <b>Grito</b> chama os nossos para um ponto, de graça. Toque nele e depois onde houver gente.',
@@ -235,6 +239,70 @@ function nivel1Horda(c: Ctx): Batida[] {
       espera: (h) => h.infectados > 0 || h.fase !== FASE_COMBATE,
     },
   ]
+}
+
+// ------------------------------------------------------------------ partida com amigos
+
+/**
+ * Online o jogo nao pausa e a preparacao so acaba quando TODOS tocam PRONTO: o guia pede o PRONTO,
+ * avisa que esta esperando os outros e so segue no combate (sem apontar o INICIAR nem a velocidade,
+ * que online e do anfitriao).
+ */
+function prontoOnline(c: Ctx, fala: string, reage: string): Batida[] {
+  const ex = c.lado === 'exercito'
+  return [
+    {
+      alvo: { sel: '.acoes .pronto' }, fala,
+      espera: (h) => h.jogadores[c.eu].pronto || h.fase !== FASE_PREP,
+      reage: ex ? 'Pronto registrado. Câmbio.' : 'Sim.',
+    },
+    {
+      livre: true, alvo: { sel: '.acoes .esperando' },
+      fala: ex ? 'Esperando os outros ficarem prontos. Enquanto isso, olhe o mapa à vontade.' : 'Esperamos as outras mentes. Olhe a ilha enquanto isso.',
+      espera: (h) => h.fase === FASE_COMBATE,
+      reage,
+    },
+  ]
+}
+
+const negrito = (l: string[]): string => l.map((n) => `<b>${n}</b>`).join(' e ')
+
+/** abertura da partida com amigos: o modo, o PRONTO e o tempo; o tutorial inteiro para quem nunca fez */
+export function roteiroOnline(c: Ctx, nivel: number): Batida[] {
+  const s = c.sala!, ex = c.lado === 'exercito'
+  const out: Batida[] = [{ fala: ex ? 'Aqui é a <b>Capitã Inês Ribeiro</b>, Comando da Quarentena. Hoje você não está sozinho.' : 'Nós somos a <b>Matriz</b>. Hoje outras mentes famintas nos acompanham.' }]
+  if (s.modo === 'juntos') {
+    out.push({ fala: ex
+      ? `Você e ${negrito(s.aliados)} defendem juntos, contra a horda da IA. Cada um tem o próprio orçamento e as próprias unidades: combinem quem segura a zona e quem caça.`
+      : `Você e ${negrito(s.aliados)} são a horda, juntos contra o exército da IA. Cada um tem a própria biomassa e os próprios poderes: ataquem por lados diferentes.` })
+  } else if (s.modo === 'contra') {
+    const lado = s.aliados.length ? `Você e ${negrito(s.aliados)} contra ${negrito(s.rivais)}.` : `Do outro lado está ${negrito(s.rivais)}.`
+    out.push({ fala: ex
+      ? `${lado} A horda não é a IA hoje: é gente, que vê o que você faz e muda o plano.`
+      : `${lado} O exército não é a máquina hoje: é gente. Vai se adaptar. Nós também.` })
+  } else {
+    out.push({ fala: ex ? 'Por enquanto, só você na sala: a IA joga a horda.' : 'Por enquanto, só você na sala: a IA joga o exército.' })
+  }
+  out.push({ fala: `A partida começa quando todos tocarem <b>PRONTO</b>. Ninguém pausa: só ${s.souHost ? 'você, que criou a sala,' : `<b>${s.host}</b>, que criou a sala,`} muda a velocidade.` })
+  const brief = (): Batida[] => (nivel > 1 ? (ex ? BRIEF_EXERCITO : BRIEF_HORDA)[nivel] ?? [] : [])
+  // sempre pergunta (quem perdeu o tutorial pode fazer de novo); sim: o roteiro do nivel 1 sem as duas falas de apresentacao
+  out.push(perguntaTutorial(c, () => [{ fala: ex ? 'Então vamos. Os outros esperam o seu PRONTO.' : 'Então ouça. As outras mentes esperam o seu PRONTO.' }, ...(ex ? nivel1Exercito(c) : nivel1Horda(c)).slice(2)], brief))
+  return out
+}
+
+/**
+ * Ordem do dono: o guia SEMPRE pergunta (toda partida) se o jogador quer o tutorial: quem perdeu pode refazer. Sim: o roteiro de botoes.
+ * Nao: uma fala e o que vier depois (briefing). As duas respostas contam como tutorial visto neste lado.
+ */
+export function perguntaTutorial(c: Ctx, sim: () => Batida[], nao: () => Batida[]): Batida {
+  const ex = c.lado === 'exercito'
+  return {
+    fala: ex ? 'Quer que eu mostre o básico, passo a passo? Serve para a primeira vez ou para relembrar.' : 'Quer que nós te ensinemos a espalhar a fome? Para quem chega agora ou esqueceu.',
+    pergunta: {
+      sim: 'Sim, me ensine', nao: 'Já sei jogar',
+      responder: (s) => (s ? sim() : [{ fala: ex ? 'Entendido. Fico no rádio se precisar. Câmbio.' : 'Então vá. Nós observamos.' }, ...nao()]),
+    },
+  }
 }
 
 // ------------------------------------------------------------------ briefings dos niveis
@@ -283,9 +351,17 @@ const BRIEF_HORDA: Record<number, Batida[]> = {
 }
 
 /** roteiro de abertura: nivel 1 na primeira vez e completo; senao o briefing do nivel */
-export function roteiroDe(c: Ctx, nivel: number, completo: boolean): Batida[] {
-  if (nivel === 1 && completo) return c.lado === 'horda' ? nivel1Horda(c) : nivel1Exercito(c)
-  return (c.lado === 'horda' ? BRIEF_HORDA : BRIEF_EXERCITO)[nivel] ?? []
+export function roteiroDe(c: Ctx, nivel: number, direto = false): Batida[] {
+  const ex = c.lado === 'exercito'
+  const r = ex ? nivel1Exercito(c) : nivel1Horda(c)
+  // botao "com guia" do menu: o tutorial direto, sem perguntar
+  if (direto) return r
+  // sempre pergunta, em qualquer nivel (quem perdeu o tutorial pode fazer de novo). No nivel 1 a
+  // apresentacao e a da ilha; nos outros, generica (as falas da ilha nao servem)
+  const brief = (ex ? BRIEF_EXERCITO : BRIEF_HORDA)[nivel] ?? []
+  if (nivel === 1) return [r[0], perguntaTutorial(c, () => r.slice(1), () => [])]
+  const ola: Batida = { fala: ex ? 'Aqui é a <b>Capitã Inês Ribeiro</b>, Comando da Quarentena.' : 'Nós somos a <b>Matriz</b>. Cada mordida é mais um de nós.' }
+  return [ola, perguntaTutorial(c, () => r.slice(2), () => brief)]
 }
 
 // ------------------------------------------------------------------ falas reativas

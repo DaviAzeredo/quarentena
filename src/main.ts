@@ -14,7 +14,7 @@ import { icone } from './ui/icones.ts'
 import { Jogo } from './jogo.ts'
 import { Interface } from './ui/interface.ts'
 import { Guia } from './ui/guia.ts'
-import { Comentarista, roteiroDe } from './ui/roteiros.ts'
+import { Comentarista, roteiroDe, roteiroOnline, type InfoSala } from './ui/roteiros.ts'
 import { INES, MATRIZ } from './ui/retratos.ts'
 import { gerarCidade, type MapaCompacto } from './nucleo/mapa.ts'
 import { TIME_EXERCITO, TIME_ZUMBI, FASE_COMBATE, FASE_FIM } from './nucleo/mundo.ts'
@@ -72,6 +72,8 @@ async function iniciarPartida(cfgSala: ConfigSala, membros: MembroSala[], meuIdx
     else relogio!.enfileirar({ j: meuIdx, k, a })
   }
   const ui = new Interface(uiRaiz, jogo, saida, meuIdx)
+  ui.nomes = membros.map((m, i) => nomeLimpo(m.nome, 'Jogador ' + (i + 1)))
+  const i0 = (m: MembroSala) => membros.indexOf(m)
   if (mapa.atribuicao) ui.avisar(mapa.atribuicao)
 
   // o guia do lado: roteiro completo no nivel 1 (primeira vez), briefing nos outros, e comenta a partida
@@ -80,11 +82,20 @@ async function iniciarPartida(cfgSala: ConfigSala, membros: MembroSala[], meuIdx
     guia = new Guia(uiRaiz, jogo, lado, perfis, saida, papel === 'solo')
     guia.botao = (id) => ui.botao(id)
     guia.abrirAba = (id) => ui.abrirGrupoDe(id)
-    const ctx = { jogo, olho: ui, eu: meuIdx, guia, lado }
-    // roteiro completo so no solo (online o nivel 1 e partida normal e o jogo nao pausa)
-    const completo = nv === 1 && papel === 'solo' && (op.guiaCompleto || !perfis.p.guia[lado].roteiro1)
-    guia.aoAcabarRoteiro = () => { if (completo) { perfis.p.guia[lado].roteiro1 = true; perfis.salvar() } }
-    guia.roteiro(roteiroDe(ctx, nv, completo))
+    const online = papel !== 'solo'
+    const eu = membros[meuIdx]
+    const sala: InfoSala | undefined = online ? {
+      modo: modoDaSala(membros).modo,
+      aliados: membros.filter((m, i) => i !== meuIdx && m.time === eu?.time).map((m) => nomeLimpo(m.nome, 'Jogador ' + (i0(m) + 1))),
+      rivais: membros.filter((m) => m.time !== eu?.time).map((m) => nomeLimpo(m.nome, 'Jogador ' + (i0(m) + 1))),
+      host: nomeLimpo(membros[0]?.nome, 'Anfitrião'), souHost: meuIdx === 0,
+    } : undefined
+    const ctx = { jogo, olho: ui, eu: meuIdx, guia, lado, sala }
+    // online o tutorial (se aceito) vem adaptado: PRONTO de todos, sem pausa
+    // toda partida o guia pergunta se o jogador quer o tutorial (ordem do dono: quem perdeu refaz);
+    // o botao "com guia" do menu vai direto. Fim do roteiro marca o nivel 1 como visto (menu)
+    guia.aoAcabarRoteiro = () => { perfis.p.guia[lado].roteiro1 = true; perfis.salvar() }
+    guia.roteiro(online ? roteiroOnline(ctx, nv) : roteiroDe(ctx, nv, !!op.guiaCompleto))
     comentarista = new Comentarista(ctx)
   }
 
@@ -281,6 +292,43 @@ function menuPerfil(): void {
 // dela pelo gesto de voltar); no PC, comecar um nivel ja pede. O iPhone nao tem a API: la vale
 // "Adicionar a Tela de Inicio" (manifest em fullscreen) e a capa "gire o celular".
 const TOQUE = matchMedia('(hover: none) and (pointer: coarse)').matches
+/*
+ * Celular deitado: o teclado cobre a metade de baixo da tela e o campo de texto do menu ficava
+ * atras dele (em tela cheia o navegador nem rola ate o campo). Tocar no campo abre uma faixa no
+ * topo da area visivel, onde o teclado nunca chega, com uma copia do campo que escreve no original;
+ * Enter ou tocar fora fecha. A faixa fica no body: dentro do cartao o recorte (clip-path) a cortava.
+ */
+if (matchMedia('(pointer: coarse)').matches) {
+  let barra: HTMLElement | null = null
+  const posicionar = (): void => { if (barra) barra.style.top = `${(window.visualViewport?.offsetTop ?? 0) + 8}px` }
+  menu.addEventListener('focusin', (e) => {
+    const real = e.target
+    if (!(real instanceof HTMLInputElement) || real.readOnly || real.type !== 'text' || barra) return
+    const b = document.createElement('div')
+    b.className = 'campo-topo'
+    b.innerHTML = '<span></span><input type="text" enterkeyhint="done">'
+    b.querySelector('span')!.textContent = real.closest('label')?.firstChild?.textContent?.trim() || real.placeholder
+    const copia = b.querySelector('input')!
+    copia.value = real.value; copia.maxLength = real.maxLength; copia.placeholder = real.placeholder
+    copia.autocapitalize = real.autocapitalize; copia.autocomplete = real.autocomplete
+    copia.dataset.espelho = real.id
+    barra = b
+    document.body.append(b)
+    posicionar()
+    copia.focus()
+    copia.addEventListener('input', () => { real.value = copia.value; real.dispatchEvent(new Event('input', { bubbles: true })) })
+    copia.addEventListener('keydown', (k) => { if (k.key === 'Enter') copia.blur() })
+    copia.addEventListener('blur', () => {
+      if (barra !== b) return
+      barra = null
+      b.remove()
+      real.value = copia.value
+      real.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  })
+  window.visualViewport?.addEventListener('resize', posicionar)
+  window.visualViewport?.addEventListener('scroll', posicionar)
+}
 // Ao entrar em tela cheia a pagina muda de tamanho (e gira) entre o toque e o clique que o
 // celular gera dele; o clique cai no que estiver ali DEPOIS, por exemplo o card de um nivel, e a
 // partida comecava sozinha. So quando a tela muda DE FATO (fullscreenchange/resize logo depois do
@@ -318,12 +366,12 @@ function menuOnline(): void {
   menu.innerHTML = `<div class="m-fundo">${FUNDO_MENU}</div><div class="cartao"><span class="hud-cod">SYS.SEC // RJ-01</span>
     <h2>Jogar com amigos</h2>
     <p class="mini">Crie a sala e mande o link para um ou mais amigos (até 4 pessoas). No mesmo lado, vocês jogam juntos contra a IA; em lados opostos, uns contra os outros.</p>
-    <label>Seu nome <input id="o-nome" maxlength="16" placeholder="Como os amigos te veem" value="${nomeLimpo(meuNome(), '')}"></label>
+    <label>Seu nome <input id="o-nome" type="text" enterkeyhint="done" autocomplete="nickname" maxlength="16" placeholder="Como os amigos te veem" value="${nomeLimpo(meuNome(), '')}"></label>
     <label>Seu lado <select id="o-time"><option value="0">Exército</option><option value="1">Horda</option></select></label>
     <label>Nível <select id="o-nivel">${opNiveis}</select></label>
     <label>Conexão <select id="o-tr"><option value="peer">Internet</option><option value="local">Abas deste aparelho (teste)</option></select></label>
     <div class="linha"><button id="o-criar" class="grande">Criar sala e convidar</button></div>
-    <div class="linha"><input id="o-cod" placeholder="CÓDIGO" maxlength="5" autocapitalize="characters"><button id="o-entrar">Entrar com código</button></div>
+    <div class="linha"><input id="o-cod" type="text" enterkeyhint="done" placeholder="CÓDIGO" maxlength="5" autocapitalize="characters"><button id="o-entrar">Entrar com código</button></div>
     <p class="mini">A internet usa o servidor público do PeerJS (0.peerjs.com) só para os aparelhos se acharem; depois o jogo vai direto entre vocês. Só o código da sala e o nome escolhido trafegam.</p>
     <button id="o-volta">Voltar</button></div>`
   ;(document.getElementById('o-nivel') as HTMLSelectElement).value = String(lib)
@@ -400,7 +448,8 @@ interface Lobby {
 function lobby(l: Lobby): void {
   // o jogador pode estar digitando o nome: nao redesenha por cima do campo em foco
   const foco = document.activeElement
-  if (foco instanceof HTMLInputElement && foco.id === 'l-nome' && menu.contains(foco)) { atualizarListaLobby(l); return }
+  // (no celular quem tem o foco e a copia do campo na faixa do topo, marcada com data-espelho)
+  if (foco instanceof HTMLInputElement && ((foco.id === 'l-nome' && menu.contains(foco)) || foco.dataset.espelho === 'l-nome')) { atualizarListaLobby(l); return }
   menu.classList.remove('oculto')
   const nv = l.cfg?.nivel ? nivel(l.cfg.nivel) : null
   const eu = l.membros.find((m) => m.id === l.meuId)
@@ -411,7 +460,7 @@ function lobby(l: Lobby): void {
     <p class="mini" id="l-copiado">Mande o link para um ou mais amigos (até 4 pessoas). Quem abrir entra direto na sala.</p>
     <ul class="membros"></ul>
     <p class="modo"></p>
-    <label>Seu nome <input id="l-nome" maxlength="16" value="${eu?.nome ?? ''}"></label>
+    <label>Seu nome <input id="l-nome" type="text" enterkeyhint="done" autocomplete="nickname" maxlength="16" value="${eu?.nome ?? ''}"></label>
     <div class="linha"><button id="l-exe" class="azul">Ir para o exército</button><button id="l-zum" class="verde">Ir para a horda</button></div>
     ${l.souHost ? '<button id="l-go" class="grande">Começar</button>' : '<p>Esperando quem criou a sala começar…</p>'}
     <button id="l-sair">Sair da sala</button>

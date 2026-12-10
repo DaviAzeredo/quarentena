@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { Hud } from '../nucleo/sim.ts'
 import type { Jogo } from '../jogo.ts'
-import { FASE_COMBATE } from '../nucleo/mundo.ts'
+import { FASE_COMBATE, FASE_PREP } from '../nucleo/mundo.ts'
 import type { Lado, Perfis } from '../perfil.ts'
 import { INES, MATRIZ, type Personagem } from './retratos.ts'
 
@@ -39,9 +39,11 @@ export interface Batida {
   antes?: () => void
   /** sem trava: o jogador joga livre enquanto a batida espera (as de fecho, que duram minutos) */
   livre?: boolean
+  /** pergunta com dois botoes no balao: a resposta escolhe o resto do roteiro (o jogador precisa responder) */
+  pergunta?: { sim: string; nao: string; responder: (sim: boolean) => Batida[] }
 }
 
-type Estado = 'quieto' | 'digitando' | 'lendo' | 'esperando' | 'ok' | 'comentando'
+type Estado = 'quieto' | 'digitando' | 'lendo' | 'esperando' | 'ok' | 'comentando' | 'perguntando'
 
 const CPS = 48 // letras por segundo
 const ESPERA_FALA = 22000 // ms entre falas reativas
@@ -60,6 +62,7 @@ export class Guia {
   private retrato: HTMLElement
   private txt: HTMLElement
   private dica: HTMLElement
+  private opcoes: HTMLElement
   private anel: HTMLElement
   private marca: HTMLElement
   readonly toque = matchMedia('(hover: none) and (pointer: coarse)').matches
@@ -98,10 +101,11 @@ export class Guia {
     this.raiz.innerHTML = `<div class="g-retrato">${this.p.retrato}</div>
       <div class="g-balao"><div class="g-topo"><b>${this.p.nome}</b><small>${this.p.cargo}</small>
         <span class="g-bts"><button data-g="som" title="Som">${this.perfis.p.opcoes.som ? '🔊' : '🔇'}</button><button data-g="pular" title="Pular esta fala">Pular</button><button data-g="sair" title="Encerrar o guia">Sair</button></span></div>
-        <p class="g-txt"></p><div class="g-dica">toque para continuar ▸</div></div>`
+        <p class="g-txt"></p><div class="g-opcoes oculto"></div><div class="g-dica">toque para continuar ▸</div></div>`
     this.retrato = this.raiz.querySelector('.g-retrato')!
     this.txt = this.raiz.querySelector('.g-txt')!
     this.dica = this.raiz.querySelector('.g-dica')!
+    this.opcoes = this.raiz.querySelector('.g-opcoes')!
     this.anel = document.createElement('div'); this.anel.className = 'g-anel oculto'
     this.marca = document.createElement('div'); this.marca.className = 'g-marca oculto'; this.marca.innerHTML = '<i></i><b>▼</b>'
     pai.append(this.marca, this.anel, this.raiz)
@@ -167,6 +171,7 @@ export class Guia {
     const b = this.fila[this.k]
     this.raiz.classList.remove('quieto', 'ok')
     this.estado = 'digitando' // nunca herda o 'ok' da batida anterior
+    this.opcoes.classList.add('oculto')
     this.tBatida = performance.now()
     this.baseOk = false
     try { b.antes?.() } catch (e) { console.error(e) }
@@ -220,7 +225,10 @@ export class Guia {
       return
     }
     if (g === 'sair') { this.sair(); return }
-    if (g === 'pular') { if (this.emRoteiro) this.avancar(); else this.calar(); return }
+    if (g === 'sim' || g === 'nao') { this.responder(g === 'sim'); return }
+    // pular a pergunta = nao
+    if (g === 'pular') { if (this.estado === 'perguntando') this.responder(false); else if (this.emRoteiro) this.avancar(); else this.calar(); return }
+    if (this.estado === 'perguntando') { this.chamar(); return }
     if (this.digitando) { this.mostradas = this.letras; this.pintar(); this.fimDigitar(); return }
     if (this.estado === 'quieto') { this.raiz.classList.remove('quieto'); this.estado = 'comentando'; this.tComentario = performance.now(); this.escrever(this.ultimaFala || 'Estou aqui.'); return }
     if (this.estado === 'comentando') { this.calar(); return }
@@ -253,8 +261,22 @@ export class Guia {
     this.digitando = false
     if (this.estado !== 'digitando') return
     const b = this.fila[this.k]
-    this.estado = b?.espera ? 'esperando' : 'lendo'
+    this.estado = b?.pergunta ? 'perguntando' : b?.espera ? 'esperando' : 'lendo'
     this.dica.classList.toggle('oculto', this.estado !== 'lendo')
+    if (b?.pergunta) {
+      this.opcoes.innerHTML = `<button data-g="sim" class="g-sim">${b.pergunta.sim}</button><button data-g="nao" class="g-nao">${b.pergunta.nao}</button>`
+      this.opcoes.classList.remove('oculto')
+    }
+  }
+
+  /** resposta da pergunta: o resto do roteiro vira o que ela devolve */
+  private responder(sim: boolean): void {
+    const b = this.fila[this.k]
+    if (this.estado !== 'perguntando' || !b?.pergunta) return
+    this.opcoes.classList.add('oculto'); this.opcoes.innerHTML = ''
+    this.fila = [...this.fila.slice(0, this.k + 1), ...b.pergunta.responder(sim)]
+    this.estado = 'lendo'
+    this.avancar()
   }
 
   /** o html ate a letra `mostradas` (as tags entram inteiras) */
@@ -324,7 +346,23 @@ export class Guia {
    */
   private trava = (ev: Event): void => {
     if (!this.emRoteiro || this.estado === 'quieto') return
+    // online o combate nao pausa: travar o jogador ali o deixava parado enquanto a horda andava.
+    // Na preparacao trava (ninguem comeca sem o PRONTO dele)
+    if (!this.podePausar && this.ultimoHud && this.ultimoHud.fase !== FASE_PREP) return
     const b = this.fila[this.k]
+    // pergunta no ar: so os dois botoes do balao (Enter = sim, Esc = nao)
+    if (this.estado === 'perguntando') {
+      const t = ev.target instanceof Element ? ev.target : null
+      if (ev instanceof KeyboardEvent) {
+        if (ev.key === 'Enter' || ev.key === 'Escape') { ev.preventDefault(); ev.stopImmediatePropagation(); this.responder(ev.key === 'Enter') }
+        else if (ev.key !== 'F3') ev.stopImmediatePropagation()
+        return
+      }
+      if (t && this.raiz.contains(t)) return
+      ev.stopImmediatePropagation(); ev.preventDefault()
+      if (ev.type === 'pointerdown') this.chamar()
+      return
+    }
     const soFala = !b.espera || this.estado === 'ok'
     if (b.livre && !soFala) return
     const alvo = soFala ? null : this.alvoEl(b.alvo)
