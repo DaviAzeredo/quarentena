@@ -248,7 +248,11 @@ export class Interface {
   }
   private static teclado: (() => void) | null = null
   /** solta o teclado (chamado ao sair da partida) */
-  destruir(): void { Interface.teclado?.(); Interface.teclado = null }
+  destruir(): void {
+    Interface.teclado?.(); Interface.teclado = null
+    if (this.rafFatia) cancelAnimationFrame(this.rafFatia)
+    this.rafFatia = 0; this.faltam = 0; this.hAtual = null
+  }
 
   private get exercito(): boolean { return this.jogo.meuTime === TIME_EXERCITO }
   /** para o tutorial: arvore aberta e algo no inspetor */
@@ -407,9 +411,52 @@ export class Interface {
   private barraAlt = -1
   /** elementos fixos do topo (consulta uma vez; refaz se o topo for redesenhado) */
   private qTopo = new Map<string, HTMLElement>()
+  /**
+   * HUD fatiado: na mensagem do worker so o topo, o dinheiro, os avisos e o fim (o que o jogador le
+   * a cada decimo de segundo). O resto (botoes e recargas, arvore, inspetor e alcances) vai um pedaco
+   * por quadro, em rodizio, sempre com o HUD mais novo. O HUD chega a cada ~6 quadros e sao 3 pedacos:
+   * cada um atrasa no maximo 3 quadros (50 ms), e a escrita no DOM (estilo, layout) nao cai toda num quadro so.
+   */
+  private hAtual: Hud | null = null
+  private fatia = 0
+  private faltam = 0
+  private rafFatia = 0
+  /** sem requestAnimationFrame (testes, aba sem quadro) faz tudo na hora */
+  fatiado = typeof requestAnimationFrame === 'function'
+  private readonly fatias: ((h: Hud) => void)[] = [
+    (h) => this.atualizarBotoes(h),
+    (h) => { const eu = h.jogadores[this.meuIndice]; if (eu) this.atualizarArvore(h, eu) },
+    (h) => { this.atualizarInspetor(h); this.desenharAlcances(h) },
+  ]
+  private readonly rodarFatia = (): void => {
+    this.rafFatia = 0
+    const h = this.hAtual
+    if (!h || this.faltam <= 0) return
+    const f = this.fatia
+    this.fatia = (f + 1) % this.fatias.length
+    this.faltam--
+    try { this.fatias[f](h) } finally { if (this.faltam > 0) this.rafFatia = requestAnimationFrame(this.rodarFatia) }
+  }
+
   atualizar(h: Hud): void {
+    this.atualizarTopo(h)
+    this.hAtual = h
+    if (!this.fatiado || h.resultado) {
+      // sem quadro, ou fim de partida: tudo agora (o fim congela o HUD)
+      for (const f of this.fatias) f(h)
+      this.faltam = 0
+    } else {
+      this.faltam = this.fatias.length
+      if (!this.rafFatia) this.rafFatia = requestAnimationFrame(this.rodarFatia)
+    }
+    for (const m of h.mensagens) if (m.j === this.meuIndice) this.avisar(m.txt)
+    if (h.resultado && !this.fim) { this.mostrarFim(h); try { this.aoFim(h) } catch (e) { console.error(e) } }
+  }
+
+  private atualizarTopo(h: Hud): void {
     if (h.moradores) this.moradores = h.moradores
-    // altura real da barra (no desktop ela quebra em 2 fileiras): aviso e tutor ficam logo acima
+    // altura real da barra (no desktop ela quebra em 2 fileiras): aviso e tutor ficam logo acima.
+    // Lida antes de qualquer escrita, com o layout limpo do quadro anterior: nao forca layout
     const ba = this.comando.offsetHeight
     if (ba !== this.barraAlt) { this.barraAlt = ba; this.raiz.style.setProperty('--barra', ba + 'px') }
     const eu = h.jogadores[this.meuIndice]
@@ -457,7 +504,11 @@ export class Interface {
       poeTexto(renda, eu.time === TIME_EXERCITO ? `+${RENDA.porSegundo}/s · ORÇAMENTO` : 'BIOMASSA')
     }
     this.jogo.marcarEsquadroes(h.esquadroes, this.sel?.k === 'unidade' ? this.sel.id : -1)
-    this.desenharAlcances(h)
+  }
+
+  /** barra de comando: altura, pronto, velocidade e recarga de cada botao */
+  private atualizarBotoes(h: Hud): void {
+    const eu = h.jogadores[this.meuIndice]
     const pr = this.comando.querySelector('.pronto') as HTMLButtonElement
     poeDisplay(pr, h.fase === FASE_PREP && eu && !eu.pronto ? '' : 'none')
     const rotPronto = h.jogadores.filter((j) => j.humano).length > 1 ? 'PRONTO' : 'INICIAR'
@@ -474,10 +525,6 @@ export class Interface {
       poeEstilo(b, '--recarga', rm > 0 ? (r / rm).toFixed(3) : '0')
       poeDesligado(b, (!!d.soComb && h.fase !== FASE_COMBATE) || (!!d.soPrep && h.fase !== FASE_PREP))
     }
-    if (eu) this.atualizarArvore(h, eu)
-    this.atualizarInspetor(h)
-    for (const m of h.mensagens) if (m.j === this.meuIndice) this.avisar(m.txt)
-    if (h.resultado && !this.fim) { this.mostrarFim(h); try { this.aoFim(h) } catch (e) { console.error(e) } }
   }
 
   /**

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import * as THREE from 'three'
 import { Qualidade, TETO_CELULAR, TETO_PC } from './qualidade.ts'
 import { COR, CORES_DONO, PALETA, Pontos } from './pontos.ts'
 import { Efeitos } from './efeitos.ts'
@@ -96,5 +97,16 @@ describe('efeitos: zero upload sem nada na tela', () => {
     const apagado = v()
     e.animar(0.016, 800)
     expect(v()).toBe(apagado)
+  })
+})
+
+describe('aCor em 1 byte', () => {
+  it('o atributo de codigo sobe como Uint8 sem normalizar (o shader le 0..255)', () => {
+    const p = new Pontos()
+    p.quadro(3, new Int16Array(9), new Uint8Array([1, 8, 16]))
+    const at = p.obj.geometry.getAttribute('aCor') as THREE.BufferAttribute
+    expect(at.array).toBeInstanceOf(Uint8Array)
+    expect(at.normalized).toBe(false)
+    expect([p.codigo(0), p.codigo(1), p.codigo(2)]).toEqual([1, 8, 16])
   })
 })

@@ -134,7 +134,7 @@ for (const [nome, luz, vista] of fases) {
     for (const k of ['detalhe', 'desabados']) embrulhar(j.predios, 'predios', k)
     for (const k of ['juntarLuzes', 'aplicarLuz']) embrulhar(j, 'jogo', k)
     embrulhar(j.mapaLuz, 'mapaLuz', 'desenhar'); embrulhar(j.cena.renderer, 'renderer', 'render')
-    embrulhar(Q.ui, 'ui', 'atualizar'); embrulhar(Q.guia, 'guia', 'atualizar')
+    embrulhar(Q.ui, 'ui', 'atualizar'); embrulhar(Q.ui, 'ui', 'rodarFatia'); for (const k of ['atualizarTopo', 'atualizarBotoes', 'atualizarArvore', 'atualizarInspetor', 'desenharAlcances']) embrulhar(Q.ui, 'ui', k); embrulhar(Q.guia, 'guia', 'atualizar')
     window.__fnT = performance.now(); return 1 })()`)
   if (tracar) await cdp('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline,v8,blink,gpu,toplevel', transferMode: 'ReportEvents' })
   if (perfilar) { await cdp('Profiler.enable'); await cdp('Profiler.setSamplingInterval', { interval: 200 }); await cdp('Profiler.start') }

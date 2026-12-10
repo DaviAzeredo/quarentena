@@ -166,7 +166,8 @@ export class Pontos {
   private geo = new THREE.BufferGeometry()
   private a: Int16Array
   private b: Int16Array
-  private cor: Float32Array
+  /** codigo por ponto em 1 byte (antes Float32: 4x mais upload a cada quadro; o shader le como float) */
+  private cor: Uint8Array
   private corAnt: Uint8Array
   private cap = 0
   readonly mat: THREE.ShaderMaterial
@@ -174,7 +175,7 @@ export class Pontos {
   readonly brilho: THREE.Points
 
   constructor() {
-    this.a = new Int16Array(3); this.b = new Int16Array(3); this.cor = new Float32Array(1); this.corAnt = new Uint8Array(1)
+    this.a = new Int16Array(3); this.b = new Int16Array(3); this.cor = new Uint8Array(1); this.corAnt = new Uint8Array(1)
     this.mat = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: FRAG, depthWrite: true,
       uniforms: {
@@ -206,7 +207,7 @@ export class Pontos {
   private garantir(n: number): void {
     if (n <= this.cap) return
     const cap = Math.max(n, Math.ceil(this.cap * 1.5))
-    const a = new Int16Array(cap * 3), b = new Int16Array(cap * 3), cor = new Float32Array(cap), ant = new Uint8Array(cap)
+    const a = new Int16Array(cap * 3), b = new Int16Array(cap * 3), cor = new Uint8Array(cap), ant = new Uint8Array(cap)
     a.set(this.a.subarray(0, Math.min(this.a.length, a.length))); b.set(this.b.subarray(0, Math.min(this.b.length, b.length)))
     cor.set(this.cor.subarray(0, Math.min(this.cor.length, cor.length))); ant.set(this.corAnt.subarray(0, Math.min(this.corAnt.length, ant.length)))
     this.a = a; this.b = b; this.cor = cor; this.corAnt = ant; this.cap = cap
