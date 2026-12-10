@@ -251,6 +251,7 @@ export class Interface {
   destruir(): void {
     Interface.teclado?.(); Interface.teclado = null
     if (this.rafFatia) cancelAnimationFrame(this.rafFatia)
+    this.obsBarra?.disconnect(); this.obsBarra = null
     this.rafFatia = 0; this.faltam = 0; this.hAtual = null
   }
 
@@ -453,27 +454,52 @@ export class Interface {
     if (h.resultado && !this.fim) { this.mostrarFim(h); try { this.aoFim(h) } catch (e) { console.error(e) } }
   }
 
-  private atualizarTopo(h: Hud): void {
-    if (h.moradores) this.moradores = h.moradores
-    // altura real da barra (no desktop ela quebra em 2 fileiras): aviso e tutor ficam logo acima.
-    // Lida antes de qualquer escrita, com o layout limpo do quadro anterior: nao forca layout
+  /**
+   * ultimo valor escrito em cada elemento do topo (por elemento e por chave): compara com o que o
+   * proprio HUD escreveu, sem ler o DOM. Elemento novo (topo redesenhado) comeca sem nada.
+   */
+  private ultTopo = new WeakMap<Element, Map<string, string | boolean>>()
+  private mudou(e: Element, chave: string, v: string | boolean): boolean {
+    let m = this.ultTopo.get(e)
+    if (!m) { m = new Map(); this.ultTopo.set(e, m) }
+    if (m.get(chave) === v) return false
+    m.set(chave, v)
+    return true
+  }
+  private texto(e: Element | null, v: string): void { if (e && this.mudou(e, 't', v)) e.textContent = v }
+  private classe(e: Element | null, c: string, ligar: boolean): void { if (e && this.mudou(e, 'c:' + c, ligar)) e.classList.toggle(c, ligar) }
+  /** altura da barra de comando (no desktop ela quebra em 2 fileiras): aviso e tutor ficam logo acima.
+   *  Vem do ResizeObserver (layout ja feito): o HUD nunca le offsetHeight, que forcaria layout */
+  private obsBarra: ResizeObserver | null = null
+  private medirBarra(): void {
     const ba = this.comando.offsetHeight
     if (ba !== this.barraAlt) { this.barraAlt = ba; this.raiz.style.setProperty('--barra', ba + 'px') }
+  }
+  private qEl(raiz: HTMLElement, s: string): HTMLElement {
+    let e = this.qTopo.get(s)
+    if (!e || !e.isConnected) { e = raiz.querySelector(s) as HTMLElement; this.qTopo.set(s, e) }
+    return e
+  }
+
+  private atualizarTopo(h: Hud): void {
+    if (h.moradores) this.moradores = h.moradores
+    if (!this.obsBarra && typeof ResizeObserver === 'function') {
+      this.obsBarra = new ResizeObserver(() => this.medirBarra())
+      this.obsBarra.observe(this.comando)
+    } else if (!this.obsBarra) this.medirBarra()
     const eu = h.jogadores[this.meuIndice]
-    const q = (s: string) => {
-      let e = this.qTopo.get(s)
-      if (!e || !e.isConnected) { e = this.topo.querySelector(s) as HTMLElement; this.qTopo.set(s, e) }
-      return e
-    }
-    poeTexto(q('.fase'), h.fase === FASE_PREP ? 'PREPARAÇÃO' : h.fase === FASE_COMBATE ? 'SURTO' : 'FIM')
-    if (q('.fase').className !== 'fase f' + h.fase) q('.fase').className = 'fase f' + h.fase
-    poeTexto(q('.relogio .n'), h.duracaoS ? `${fmtTempo(h.segundos)}/${fmtTempo(h.duracaoS)}` : fmtTempo(h.segundos))
+    const q = (s: string) => this.qEl(this.topo, s)
+    const fase = q('.fase')
+    this.texto(fase, h.fase === FASE_PREP ? 'PREPARAÇÃO' : h.fase === FASE_COMBATE ? 'SURTO' : 'FIM')
+    if (fase && this.mudou(fase, 'cn', 'fase f' + h.fase)) fase.className = 'fase f' + h.fase
+    this.texto(q('.relogio .n'), h.duracaoS ? `${fmtTempo(h.segundos)}/${fmtTempo(h.duracaoS)}` : fmtTempo(h.segundos))
     const ceu = h.luz > 0.99 ? 'sol' : h.luz < 0.01 ? 'lua' : h.luz < 0.5 ? 'lua' : 'crepusculo'
-    if (q('.ceu').dataset.c !== ceu) { q('.ceu').dataset.c = ceu; q('.ceu').innerHTML = icone(ceu) + (h.luz < 0.01 ? '<span>NOITE</span>' : '') }
-    q('.ceu').classList.toggle('noite', h.luz < 0.5)
-    poeTexto(q('.civ .n'), fmtN(h.civis))
-    poeTexto(q('.zum .n'), fmtN(h.zumbis))
-    poeTexto(q('.sol .n'), String(h.soldados))
+    const eCeu = q('.ceu')
+    if (eCeu && this.mudou(eCeu, 'ceu', ceu + (h.luz < 0.01 ? '!' : ''))) { eCeu.dataset.c = ceu; eCeu.innerHTML = icone(ceu) + (h.luz < 0.01 ? '<span>NOITE</span>' : '') }
+    this.classe(eCeu, 'noite', h.luz < 0.5)
+    this.texto(q('.civ .n'), fmtN(h.civis))
+    this.texto(q('.zum .n'), fmtN(h.zumbis))
+    this.texto(q('.sol .n'), String(h.soldados))
     this.alertaZumbis(h)
     // meta da missao
     const ini = Math.max(1, h.civisIniciais)
@@ -496,12 +522,11 @@ export class Interface {
       poeEstilo(q('.vivos'), 'width', '0%')
       poeEstilo(q('.seguros'), 'width', (inf * 100).toFixed(1) + '%')
     }
-    q('.meta').classList.toggle('zumbi', !this.exercito)
-    const din = this.comando.querySelector('.din') as HTMLElement, renda = this.comando.querySelector('.renda') as HTMLElement
+    this.classe(q('.meta'), 'zumbi', !this.exercito)
     if (eu) {
       const alvo = eu.time === TIME_EXERCITO ? eu.dinheiro : eu.biomassa
-      this.contar(din, alvo, eu.time === TIME_EXERCITO)
-      poeTexto(renda, eu.time === TIME_EXERCITO ? `+${RENDA.porSegundo}/s · ORÇAMENTO` : 'BIOMASSA')
+      this.contar(this.qEl(this.comando, '.din'), alvo, eu.time === TIME_EXERCITO)
+      this.texto(this.qEl(this.comando, '.renda'), eu.time === TIME_EXERCITO ? `+${RENDA.porSegundo}/s · ORÇAMENTO` : 'BIOMASSA')
     }
     this.jogo.marcarEsquadroes(h.esquadroes, this.sel?.k === 'unidade' ? this.sel.id : -1)
   }
@@ -591,18 +616,19 @@ export class Interface {
   private recMax = new Map<Ferramenta, number>()
   /** orcamento corre ate o valor (count-up) e pisca ao gastar ou ganhar */
   private mostrado = NaN
-  private contar(din: HTMLElement, alvo: number, dinheiro: boolean): void {
+  private piscando = false
+  private contar(din: HTMLElement | null, alvo: number, dinheiro: boolean): void {
+    if (!din) return
     const antes = this.mostrado
     if (!Number.isFinite(antes) || Math.abs(alvo - antes) < 1) this.mostrado = alvo
     else this.mostrado = antes + (alvo - antes) * 0.25
-    if (Number.isFinite(antes) && Math.abs(alvo - antes) >= 1 && !din.classList.contains('gasto') && !din.classList.contains('ganho')) {
+    if (Number.isFinite(antes) && Math.abs(alvo - antes) >= 1 && !this.piscando) {
       const c = alvo < antes ? 'gasto' : 'ganho'
-      if (c === 'gasto' || alvo - antes > 50) { din.classList.add(c); setTimeout(() => din.classList.remove(c), 450) }
+      if (c === 'gasto' || alvo - antes > 50) { this.piscando = true; din.classList.add(c); setTimeout(() => { din.classList.remove(c); this.piscando = false }, 450) }
     }
-    const v = Math.round(this.mostrado)
-    if (din.dataset.v === String(v)) return
-    din.dataset.v = String(v)
-    din.innerHTML = dinheiro ? `<small>$</small>${NUM.format(v)}` : `${icone('dna', 'bio')}${NUM.format(v)}`
+    // estrutura (simbolo + numero) uma vez por modo; depois so o texto do numero muda
+    if (this.mudou(din, 'modo', dinheiro ? '$' : 'bio')) din.innerHTML = (dinheiro ? '<small>$</small>' : icone('dna', 'bio')) + '<span class="v"></span>'
+    this.texto(din.lastElementChild, NUM.format(Math.round(this.mostrado)))
   }
   /** placa de zumbis pulsa quando a horda cresce rapido (>4% em 3 s de jogo) */
   private zumHist: [number, number][] = []
@@ -611,7 +637,7 @@ export class Interface {
     l.push([h.segundos, h.zumbis])
     while (l.length > 2 && h.segundos - l[0][0] > 3) l.shift()
     const sobe = l.length > 1 && h.zumbis > 20 && h.zumbis > l[0][1] * 1.04
-    this.topo.querySelector('.zum')?.classList.toggle('alerta', sobe && this.exercito)
+    this.classe(this.qEl(this.topo, '.zum'), 'alerta', sobe && this.exercito)
   }
 
   avisar(txt: string): void {
