@@ -91,6 +91,8 @@ export interface Jogador {
   time: number
   humano: boolean
   pronto: boolean
+  /** com a arvore pre-missao aberta (Surto Curto: o relogio da preparacao espera) */
+  naArvore: boolean
   dinheiro: number
   biomassa: number
   recargas: Record<string, number> // passo do mundo em que libera
@@ -274,6 +276,9 @@ export class Mundo {
   passo = 0 // passo do mundo
   fase = FASE_PREP
   velocidade = 2 // em meios: 0 pausa, 1 = 0.5x, 2 = 1x, 4 = 2x, 8 = 4x
+  /** Surto Curto: preparacao corrida (em meios-tick: soma a velocidade a cada tick) e ticks esperando a arvore */
+  prepAcum = 0
+  prepEspera = 0
   acumulador = 0
   jogadores: Jogador[] = []
   zonas: Zona[] = []
@@ -434,7 +439,7 @@ export class Mundo {
     this.ponteHp = new Float32Array(this.grade.nPontes).fill(HP_PONTE)
 
     cfg.jogadores.forEach((j, id) => this.jogadores.push({
-      id, time: j.time, humano: j.humano, pronto: !j.humano,
+      id, time: j.time, humano: j.humano, pronto: !j.humano, naArvore: false,
       dinheiro: j.time === TIME_EXERCITO ? (cfg.dinheiro ?? 12000) : 0, biomassa: j.time === TIME_ZUMBI ? (cfg.biomassa ?? 40) : 0, recargas: {}, melhorias: [0, 0, 0, 0, 0],
       arvore: new Uint8Array(15), cargasUsadas: new Uint8Array(5), livre: !(cfg.arvore && j.humano), cura: 0, curaPronta: false, mutacoes: 0, liberado: nivelLiberado(j.liberado),
     }))

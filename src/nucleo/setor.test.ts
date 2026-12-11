@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MapaCompacto } from './mapa.ts'
-import { Simulacao } from './sim.ts'
+import { ARVORE_ESPERA_S, Simulacao } from './sim.ts'
 import { FASE_COMBATE, FASE_PREP, TIME_EXERCITO, TIME_ZUMBI, type ConfigPartida } from './mundo.ts'
 import { CICLO, T_CIVIL, TICKS_POR_S } from './constantes.ts'
 import { luzDoDia } from './armadilhas.ts'
@@ -60,6 +60,27 @@ describe('Surto Curto: setor', () => {
 })
 
 describe('Surto Curto: relogio, ciclo e economia', () => {
+  it('o relogio da preparacao espera quem esta na arvore e a pausa; no maximo ARVORE_ESPERA_S', () => {
+    const s = new Simulacao(mapa(), cfgSurto())
+    s.aplicar({ j: 0, k: 'naArvore', a: [1] })
+    for (let t = 0; t < 30 * TICKS_POR_S; t++) s.tick([])
+    expect(s.m.fase).toBe(FASE_PREP) // 30 s na arvore: nada correu
+    expect(s.hud().prepRestS).toBe(5)
+    expect(s.hud().prepEsperaArvore).toBe(true)
+    s.aplicar({ j: 0, k: 'naArvore', a: [0] })
+    s.aplicar({ j: 0, k: 'vel', a: [0] })
+    for (let t = 0; t < 30 * TICKS_POR_S; t++) s.tick([])
+    expect(s.m.fase).toBe(FASE_PREP) // pausado (fala do guia): nada correu
+    s.aplicar({ j: 0, k: 'vel', a: [2] })
+    for (let t = 0; t < 5 * TICKS_POR_S; t++) s.tick([])
+    expect(s.m.fase).toBe(FASE_COMBATE)
+    // arvore aberta para sempre (online): o relogio volta a andar depois de ARVORE_ESPERA_S
+    const p = new Simulacao(mapa(), cfgSurto())
+    p.aplicar({ j: 0, k: 'naArvore', a: [1] })
+    for (let t = 0; t < (ARVORE_ESPERA_S + 5) * TICKS_POR_S; t++) p.tick([])
+    expect(p.m.fase).toBe(FASE_COMBATE)
+  })
+
   it('a preparacao tem relogio: o combate comeca sozinho em prepS, sem PRONTO', () => {
     const s = new Simulacao(mapa(), cfgSurto())
     for (let t = 0; t < 5 * TICKS_POR_S - 1; t++) s.tick([])

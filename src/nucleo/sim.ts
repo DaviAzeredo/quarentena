@@ -83,6 +83,8 @@ export interface Hud {
   metaVivos: number
   /** Surto Curto: setor com civis (null = mapa inteiro) e preparacao com relogio (s; 0 = sem relogio) */
   setor: { x: number; y: number; r: number } | null; prepS: number
+  /** Surto Curto: segundos que faltam da preparacao e se o relogio espera alguem na arvore */
+  prepRestS: number; prepEsperaArvore: boolean
   /** faixa da economia (0 Inicio, 1 Meio, 2 Fim; economia.ts) e doutrina de cada exercito da IA (-1 = nenhuma; doutrina.ts) */
   faixa: number; doutrinas: number[]
   /** Operacao Extracao aberta (nivel 5): pontos (estado 0 embarcando, 1 lento, 2 bloqueado), evacuados e a meta em civis */
@@ -135,6 +137,9 @@ export interface Unidade {
   elite: boolean
 }
 
+/** Surto Curto: quanto o relogio da preparacao espera, no total, por jogador na arvore */
+export const ARVORE_ESPERA_S = 120
+
 export class Simulacao {
   readonly m: Mundo
   private ultimaVersao = -1
@@ -152,8 +157,14 @@ export class Simulacao {
     const m = this.m
     for (const c of cmds) this.aplicar(c)
     m.tick++
-    // Surto Curto: a preparacao tem relogio (o PRONTO so adianta); conta em ticks, igual em todos os pares
-    if (m.fase === FASE_PREP && m.cfg.prepS && m.tick >= m.cfg.prepS * TICKS_POR_S) this.iniciarCombate()
+    // Surto Curto: a preparacao tem relogio (o PRONTO so adianta); conta em ticks, igual em todos os pares.
+    // Anda na velocidade do jogo (a pausa do guia para) e espera quem esta na arvore, ate ARVORE_ESPERA_S
+    // somados na partida (online, ninguem trava a sala deixando a arvore aberta)
+    if (m.fase === FASE_PREP && m.cfg.prepS) {
+      if (m.jogadores.some((jj) => jj.humano && jj.naArvore) && m.prepEspera < ARVORE_ESPERA_S * TICKS_POR_S) m.prepEspera++
+      else m.prepAcum += m.velocidade
+      if (m.prepAcum >= m.cfg.prepS * TICKS_POR_S * 2) this.iniciarCombate()
+    }
     if (m.fase !== FASE_COMBATE) return
     m.acumulador += m.velocidade
     while (m.acumulador >= 2) { m.acumulador -= 2; this.passoMundo(); if (m.fase !== FASE_COMBATE) { m.acumulador = 0; break } }
@@ -167,6 +178,9 @@ export class Simulacao {
     const jl = m.jogadores[j]
     if (jl.humano && !jl.livre && jl.liberado < NIVEL_MAX) { const nv = nivelDoComando(c.k, a); if (nv > jl.liberado) { m.msg(j, 'Liberado no nível ' + nv); return } }
     switch (c.k) {
+      case 'naArvore':
+        m.jogadores[j].naArvore = a[0] === 1
+        break
       case 'pronto':
         m.jogadores[j].pronto = true
         if (m.fase === FASE_PREP && m.jogadores.every((jj) => jj.pronto)) this.iniciarCombate()
@@ -411,7 +425,7 @@ export class Simulacao {
         return { time: j.time, humano: j.humano, pronto: j.pronto, dinheiro: Math.floor(j.dinheiro), biomassa: Math.floor(j.biomassa), recargas: rec, melhorias: j.melhorias.slice(),
           arvore: Array.from(j.arvore), cargas: [0, 1, 2, 3, 4].map((h) => cargas(m, j.id, h)), livre: j.livre, cura: j.cura, curaPronta: j.curaPronta, mutacoes: j.mutacoes, liberado: j.liberado }
       }),
-      guarnicoes: [], esquadroes: [], portas: [], patamares: [], renda: RENDA.porSegundo * (m.cfg.renda ?? 1) * FAIXAS[faixa(m)].passiva, extracao: m.extracao ? { pontos: m.extracao.pontos.map((p) => ({ x: p.x, y: p.y, r: EXTRACAO.raio, estado: p.estado, evacuados: p.evacuados })), evacuados: m.extracao.evacuados, meta: Math.ceil(m.extracao.base * EXTRACAO.meta), duas: Math.ceil(m.extracao.base * EXTRACAO.duasEstrelas), desdeS: m.extracao.desde / PASSOS_POR_S, motivo: m.extracao.motivo } : null, faixa: faixa(m), doutrinas: m.jogadores.map((j) => m.doutrinas[j.id]?.atual ?? -1), setor: m.setor, prepS: m.cfg.prepS ?? 0,
+      guarnicoes: [], esquadroes: [], portas: [], patamares: [], renda: RENDA.porSegundo * (m.cfg.renda ?? 1) * FAIXAS[faixa(m)].passiva, extracao: m.extracao ? { pontos: m.extracao.pontos.map((p) => ({ x: p.x, y: p.y, r: EXTRACAO.raio, estado: p.estado, evacuados: p.evacuados })), evacuados: m.extracao.evacuados, meta: Math.ceil(m.extracao.base * EXTRACAO.meta), duas: Math.ceil(m.extracao.base * EXTRACAO.duasEstrelas), desdeS: m.extracao.desde / PASSOS_POR_S, motivo: m.extracao.motivo } : null, faixa: faixa(m), doutrinas: m.jogadores.map((j) => m.doutrinas[j.id]?.atual ?? -1), setor: m.setor, prepS: m.cfg.prepS ?? 0, prepRestS: Math.max(0, (m.cfg.prepS ?? 0) - m.prepAcum / (TICKS_POR_S * 2)), prepEsperaArvore: m.jogadores.some((jj) => jj.humano && jj.naArvore) && m.prepEspera < ARVORE_ESPERA_S * TICKS_POR_S,
       segHp: m.segmentos.map((s) => (s.rompido ? 0 : Math.max(1, Math.round((100 * s.hp) / s.hpMax)))),
       resultado: m.resultado,
       mensagens: msgs,

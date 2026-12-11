@@ -12,7 +12,9 @@ import { NIVEL_MAX, NIVEL_NO_EXERCITO, NIVEL_NO_HORDA } from '../nucleo/liberaca
  */
 const ICONE = ICONE_ARVORE
 const ICONE_HORDA = ICONE_ARVORE_HORDA
-const LARG = 800, ALT = 340, CX = 400, CY = 150
+const ALT = 340, CX = 400, CY = 150
+/** recorte do desenho: os nos vao de x 61 a 756; as margens de 800 so encolhiam tudo no celular */
+const VX = 52, VL = 712
 /** angulo de cada ramo (graus) e distancias raiz/meio/ponta; x esticado para o celular deitado */
 const ANG = [200, 340, 90], DIST = [52, 104, 150], ABRE = 26, ESTICA = 2.05
 
@@ -25,6 +27,17 @@ function posicao(k: number): [number, number] {
   const abre = ramo === 2 && nivel === 2 ? ABRE * 2 : ABRE
   const a = ((ANG[ramo] + lado * abre) * Math.PI) / 180, r = DIST[nivel]
   return [CX + Math.cos(a) * r * ESTICA, CY + Math.sin(a) * r]
+}
+
+/** nome do no: longo quebra em duas linhas (no celular a fonte e maior e o nome inteiro encostava no vizinho) */
+function rotulo(nome: string, x: number, y: number, emCima: boolean): string {
+  const meio = nome.length / 2
+  let corte = -1
+  for (let i = 0; i < nome.length; i++) if (nome[i] === ' ' && (corte < 0 || Math.abs(i - meio) < Math.abs(corte - meio))) corte = i
+  if (nome.length <= 11 || corte < 0) return `<text x="${x}" y="${y}" class="nm">${nome}</text>`
+  // duas linhas: em cima, a segunda fica onde estava a unica; embaixo, a primeira fica onde estava a unica
+  const y1 = emCima ? y - 11 : y
+  return `<text x="${x}" y="${y1}" class="nm"><tspan x="${x}">${nome.slice(0, corte)}</tspan><tspan x="${x}" dy="1.1em">${nome.slice(corte + 1)}</tspan></text>`
 }
 
 /** ponta deitada dos ramos laterais: nome em cima (embaixo encosta no nome do no do meio) */
@@ -47,6 +60,8 @@ export class TelaArvore {
   private icones: string[]
   private titulo: string
   aberta = false
+  /** abriu ou fechou (o Surto Curto segura o relogio da preparacao com a arvore aberta) */
+  aoMudar: (aberta: boolean) => void = () => {}
   /** SP do nivel desta partida (vem do HUD) */
   sp = SP_MAX
   /** nivel do perfil deste jogador (1..5): no de nivel maior fica com cadeado (liberacao.ts) */
@@ -82,11 +97,11 @@ export class TelaArvore {
   abrir(v: ArrayLike<number>, soLeitura: boolean): void {
     for (let k = 0; k < N_ARVORE; k++) this.v[k] = v[k] | 0
     this.soLeitura = soLeitura
-    this.aberta = true
+    if (!this.aberta) { this.aberta = true; this.aoMudar(true) }
     this.raiz.classList.remove('oculto')
     this.desenhar()
   }
-  fechar(): void { this.aberta = false; this.raiz.classList.add('oculto') }
+  fechar(): void { if (this.aberta) { this.aberta = false; this.aoMudar(false) } this.raiz.classList.add('oculto') }
 
   /** o nucleo respondeu (outra aba, recusa): segue o que vale de verdade */
   sincronizar(v: ArrayLike<number>): void {
@@ -109,7 +124,7 @@ export class TelaArvore {
 
   private desenhar(): void {
     const gasto = spGasto(this.v, this.arv)
-    let svg = `<svg viewBox="0 0 ${LARG} ${ALT}" class="radar">`
+    let svg = `<svg viewBox="${VX} 0 ${VL} ${ALT}" class="radar">`
     // aneis do radar
     for (const r of DIST) svg += `<ellipse cx="${CX}" cy="${CY}" rx="${r * ESTICA}" ry="${r}" class="anel"/>`
     // linhas (do pai, ou do centro para a raiz)
@@ -123,8 +138,8 @@ export class TelaArvore {
     }
     svg += `<circle cx="${CX}" cy="${CY}" r="7" class="centro"/>`
     // nome dos ramos nos cantos (no centro brigava com os nos)
-    svg += `<text x="8" y="12" class="ramo" style="text-anchor:start">${this.ramos[0]}</text>`
-    svg += `<text x="${LARG - 8}" y="12" class="ramo" style="text-anchor:end">${this.ramos[1]}</text>`
+    svg += `<text x="${VX + 4}" y="12" class="ramo" style="text-anchor:start">${this.ramos[0]}</text>`
+    svg += `<text x="${VX + VL - 4}" y="12" class="ramo" style="text-anchor:end">${this.ramos[1]}</text>`
     svg += `<text x="${CX}" y="${ALT - 6}" class="ramo">${this.ramos[2]}</text>`
     for (let k = 0; k < N_ARVORE; k++) {
       const [x, y] = posicao(k), no = this.arv[k], st = this.estado(k), ativa = no.tipo === 'ativa'
@@ -132,7 +147,7 @@ export class TelaArvore {
         <circle cx="${x}" cy="${y}" r="19"/>
         <circle cx="${x}" cy="${y}" r="23" class="aro" pathLength="100" stroke-dasharray="${st === 'liberado' ? (ativa ? Math.min(100, this.v[k] * 20) : 100) : st === 'disponivel' ? 12 : 0} 100" transform="rotate(-90 ${x} ${y})"/>
         <g class="ic">${iconeEm(this.icones[k], x, y, 20)}</g>
-        <text x="${x}" y="${y + (nomeEmCima(k) ? -25 : 31)}" class="nm">${no.nome}</text>
+        ${rotulo(no.nome, x, y + (nomeEmCima(k) ? -25 : 31), nomeEmCima(k))}
         ${st === 'trancado' ? `<g class="cad">${iconeEm('cadeado', x + 20, y - 18, 11)}<text x="${x + 25}" y="${y + 4}" class="nv">NV. ${this.nivelNo(k)}</text></g>` : `<text x="${x + 17}" y="${y - 13}" class="sp">${no.custo}</text>`}
         ${ativa && this.v[k] > 0 ? `<text x="${x - 19}" y="${y - 13}" class="qt">×${this.v[k]}</text>` : ''}
       </g>`

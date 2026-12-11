@@ -226,6 +226,19 @@ details summary { cursor: pointer; font-size: 12px; opacity: 0.85; }
 .arv-info { min-height: 42px; font-size: 12px; line-height: 1.35; padding: 5px 8px; border: 1px solid #1f4a52; border-radius: 4px; background: #08141acc; }
 .arv-info .t { color: #7fb4c0; font-size: 11px; } .arv-info .erro { color: var(--verm); }
 /* arvore da horda: mesmo radar em roxo e verde-bile */
+/* celular deitado: a altura e o limite (a arvore desenhava a 0,61 e o nome ficava com ~6 px). A informacao vai
+   para uma coluna a direita e a fonte cresce; nome longo quebra em duas linhas (arvore.ts, rotulo) */
+@media (max-height: 480px) {
+  .arvore { display: grid; grid-template-columns: minmax(0, 1fr) 172px; grid-template-rows: auto minmax(0, 1fr); column-gap: 8px; }
+  .arv-topo { grid-column: 1 / -1; }
+  .radar { grid-column: 1; grid-row: 2; height: 100%; }
+  .arv-info { grid-column: 2; grid-row: 2; align-self: stretch; overflow-y: auto; font-size: 12.5px; margin: 4px 0; }
+  .radar .nm { font-size: 15.5px; font-weight: 600; }
+  .radar .sp { font-size: 15px; }
+  .radar .qt { font-size: 15px; }
+  .radar .ramo { font-size: 12.5px; }
+  .radar .cad .nv { font-size: 12px; }
+}
 .arvore.horda { background: radial-gradient(ellipse at 50% 44%, #1d0d22f2 0%, #0c070ff7 70%); }
 .arvore.horda .arv-topo b { color: #e0a8ff; }
 .arvore.horda .radar .anel { stroke: #4a1f52; } .arvore.horda .radar .centro { fill: #b84dff; }

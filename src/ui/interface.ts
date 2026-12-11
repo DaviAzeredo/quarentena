@@ -1,6 +1,6 @@
 import { FAIXAS } from '../nucleo/economia.ts'
 import type { Jogo, Saida } from '../jogo.ts'
-import { TICKS_POR_S, META_SEGUROS, PE_DIREITO,
+import { META_SEGUROS, PE_DIREITO,
   AH_BILE, AH_BOLSA, AH_CASULO, ARMADILHA_H, ARMADILHAS_H, mutacaoDaCor, M_CUSPIDOR, M_ESCALADOR, M_PUSTULENTO,
   ARMADILHAS, BIOMASSA, COLONIA, M_BAIACU, M_CORREDOR, M_ESTALADOR, OPS, PODERES, E_BASE, E_HOSPITAL, ESPECIAL, G_MORTEIRO, G_OBUS, NAVIO, CUSTO, DRONE, GUARNICOES, HOLD, HP, LIMITE, MELHORIAS, MURO_AVULSO, MUTACOES, NIVEL, RECARGA, SINALIZADOR,
 } from '../nucleo/constantes.ts'
@@ -239,6 +239,8 @@ export class Interface {
     this.inspetor.addEventListener('click', (ev) => this.acaoInspetor(ev))
     this.escolher('ver')
     this.telaArvore = new TelaArvore(raiz, (v) => this.saida('arvore', v), !this.exercito)
+    // so na preparacao: o Surto Curto segura o relogio enquanto alguem escolhe a arvore
+    this.telaArvore.aoMudar = (aberta) => { if (!this.jogo.hud || this.jogo.hud.fase === FASE_PREP) this.saida('naArvore', [aberta ? 1 : 0]) }
     jogo.toque = (x, y) => this.toque(x, y)
     jogo.longo = (x, y) => this.longo(x, y)
     jogo.desenhaInicio = (x, y) => this.desenhaInicio(x, y)
@@ -560,7 +562,7 @@ export class Interface {
     const faltam = h.fase === FASE_PREP && rotPronto === 'PRONTO' ? h.jogadores.map((j, i) => (j.humano && !j.pronto && i !== this.meuIndice ? this.nomes[i] ?? 'Jogador ' + (i + 1) : '')).filter(Boolean) : []
     const esp = this.comando.querySelector('.esperando') as HTMLElement
     // Surto Curto: a preparacao tem relogio (o combate comeca sozinho)
-    const rel = h.fase === FASE_PREP && h.prepS ? 'Surto em ' + Math.max(0, Math.ceil(h.prepS - h.tick / TICKS_POR_S)) + ' s' : ''
+    const rel = h.fase === FASE_PREP && h.prepS ? 'Surto em ' + Math.ceil(h.prepRestS) + ' s' + (h.prepEsperaArvore ? ' · parado na árvore' : h.velocidade === 0 ? ' · pausado' : '') : ''
     const espera = h.fase !== FASE_PREP || rotPronto !== 'PRONTO' ? '' : faltam.length ? 'Aguardando ' + faltam.join(', ') : eu && !eu.pronto ? 'Todos esperam o seu PRONTO' : ''
     poeTexto(esp, rel && espera ? rel + ' · ' + espera : rel || espera)
     poeDisplay(esp, esp.textContent ? '' : 'none')
