@@ -1,12 +1,14 @@
+import { FAIXAS } from '../nucleo/economia.ts'
 import type { Jogo, Saida } from '../jogo.ts'
-import { META_SEGUROS, PE_DIREITO,
+import { TICKS_POR_S, META_SEGUROS, PE_DIREITO,
   AH_BILE, AH_BOLSA, AH_CASULO, ARMADILHA_H, ARMADILHAS_H, mutacaoDaCor, M_CUSPIDOR, M_ESCALADOR, M_PUSTULENTO,
-  ARMADILHAS, BIOMASSA, COLONIA, M_BAIACU, M_CORREDOR, M_ESTALADOR, OPS, PODERES, E_BASE, E_HOSPITAL, ESPECIAL, G_MORTEIRO, G_OBUS, NAVIO, CUSTO, DRONE, GUARNICOES, HOLD, HP, LIMITE, MELHORIAS, MURO_AVULSO, MUTACOES, NIVEL, RECARGA, RENDA, SINALIZADOR,
+  ARMADILHAS, BIOMASSA, COLONIA, M_BAIACU, M_CORREDOR, M_ESTALADOR, OPS, PODERES, E_BASE, E_HOSPITAL, ESPECIAL, G_MORTEIRO, G_OBUS, NAVIO, CUSTO, DRONE, GUARNICOES, HOLD, HP, LIMITE, MELHORIAS, MURO_AVULSO, MUTACOES, NIVEL, RECARGA, SINALIZADOR,
 } from '../nucleo/constantes.ts'
 import { NOMES_MODO } from '../nucleo/esquadroes.ts'
 import { alcanceDe } from '../nucleo/alcance.ts'
 import { ARV_H, HABILIDADES as ARVORE_HAB, H_BAIACUS, H_ESTALADORES, H_METABOLISMO, R1A2, R1B1, R2, R2A1, R2A2, R2B1, R2B2 } from '../nucleo/arvore.ts'
 import { TelaArvore } from './arvore.ts'
+import { NIVEL_MAX, nivelDaFerramenta } from '../nucleo/liberacao.ts'
 import { ICONE_FERRAMENTA, icone, semEmoji } from './icones.ts'
 import { areaPoligono, perimetro } from '../nucleo/geom.ts'
 import { FASE_COMBATE, FASE_FIM, FASE_PREP, TIME_EXERCITO } from '../nucleo/mundo.ts'
@@ -507,8 +509,18 @@ export class Interface {
     this.alertaZumbis(h)
     // meta da missao
     const ini = Math.max(1, h.civisIniciais)
-    const seguros = h.seguros / ini, vivos = (h.civis + h.resgatados) / ini
-    if (h.metaVivos > 0) {
+    const ext = h.extracao
+    const seguros = h.seguros / ini, vivos = (h.civis + h.resgatados + (ext?.evacuados ?? 0)) / ini
+    if (ext) {
+      // Operacao Extracao (nivel 5): a barra conta os evacuados ate a meta; a marca e a 2a estrela
+      const meta = Math.max(1, ext.meta)
+      poeHtml(q('.meta-txt'), this.exercito
+        ? `EXTRAÇÃO <b>${fmtN(ext.evacuados)}</b>/${fmtN(meta)} <small>vivos ${pct(vivos)}</small>`
+        : `FUGA <b>${fmtN(ext.evacuados)}</b>/${fmtN(meta)} — IMPEÇA <small>vivos ${pct(vivos)}</small>`)
+      poeEstilo(q('.vivos'), 'width', Math.min(100, (ext.evacuados / meta) * 100).toFixed(1) + '%')
+      poeEstilo(q('.seguros'), 'width', '0%')
+      poeEstilo(q('.alvo'), 'left', ((ext.duas / meta) * 100).toFixed(1) + '%')
+    } else if (h.metaVivos > 0) {
       // nivel: vence no fim do tempo quem fica do lado certo da meta de vivos
       poeHtml(q('.meta-txt'), this.exercito
         ? `CIVIS VIVOS <b>${pct(vivos)}</b> — META <b>${pct(h.metaVivos)}</b> <small>seguros ${pct(seguros)}</small>`
@@ -530,7 +542,7 @@ export class Interface {
     if (eu) {
       const alvo = eu.time === TIME_EXERCITO ? eu.dinheiro : eu.biomassa
       this.contar(this.qEl(this.comando, '.din'), alvo, eu.time === TIME_EXERCITO)
-      this.texto(this.qEl(this.comando, '.renda'), eu.time === TIME_EXERCITO ? `+${RENDA.porSegundo}/s · ORÇAMENTO` : 'BIOMASSA')
+      this.texto(this.qEl(this.comando, '.renda'), (eu.time === TIME_EXERCITO ? `+${Math.round(h.renda)}/s · ORÇAMENTO` : 'BIOMASSA') + ` · ${FAIXAS[h.faixa].nome.toUpperCase()}`)
     }
     this.jogo.marcarEsquadroes(h.esquadroes, this.sel?.k === 'unidade' ? this.sel.id : -1)
   }
@@ -544,7 +556,10 @@ export class Interface {
     // online, na preparacao: quem falta tocar PRONTO (sem isso o anfitriao nao sabia por que nao comecava)
     const faltam = h.fase === FASE_PREP && rotPronto === 'PRONTO' ? h.jogadores.map((j, i) => (j.humano && !j.pronto && i !== this.meuIndice ? this.nomes[i] ?? 'Jogador ' + (i + 1) : '')).filter(Boolean) : []
     const esp = this.comando.querySelector('.esperando') as HTMLElement
-    poeTexto(esp, h.fase !== FASE_PREP || rotPronto !== 'PRONTO' ? '' : faltam.length ? 'Aguardando ' + faltam.join(', ') : eu && !eu.pronto ? 'Todos esperam o seu PRONTO' : '')
+    // Surto Curto: a preparacao tem relogio (o combate comeca sozinho)
+    const rel = h.fase === FASE_PREP && h.prepS ? 'Surto em ' + Math.max(0, Math.ceil(h.prepS - h.tick / TICKS_POR_S)) + ' s' : ''
+    const espera = h.fase !== FASE_PREP || rotPronto !== 'PRONTO' ? '' : faltam.length ? 'Aguardando ' + faltam.join(', ') : eu && !eu.pronto ? 'Todos esperam o seu PRONTO' : ''
+    poeTexto(esp, rel && espera ? rel + ' · ' + espera : rel || espera)
     poeDisplay(esp, esp.textContent ? '' : 'none')
     if (pr.dataset.rot !== rotPronto) { pr.dataset.rot = rotPronto; pr.innerHTML = `<span class="tk">[↵]</span>${icone('play')}<span class="rt">${rotPronto}</span>` }
     const soHost = h.jogadores.filter((j) => j.humano).length > 1 && this.meuIndice !== 0
@@ -584,7 +599,10 @@ export class Interface {
       const d = this.defs.get(f)!
       const no = this.exercito ? NO_DO_BOTAO[f] : NO_DO_BOTAO_H[f]
       const oculto = !eu.livre && no !== undefined && !(eu.arvore[no] > 0)
-      poeDisplay(b, oculto ? 'none' : '')
+      // acima do nivel do perfil: fica no lugar, com cadeado e o nivel que libera (liberacao.ts)
+      const tr = this.nivelTrancado(f, eu)
+      this.marcarTrancado(b, tr)
+      poeDisplay(b, oculto && !tr ? 'none' : '')
       let badge = b.querySelector('.qt') as HTMLElement | null
       if (!badge) { badge = el('span', 'qt'); b.append(badge) }
       const n = qt.get(f) ?? 0
@@ -595,9 +613,9 @@ export class Interface {
         const c = eu.cargas[d.ops], cura = d.ops === 4
         const falta = cura && !eu.curaPronta
         poeTexto(b.querySelector('.cs'), falta ? 'pesquisa ' + pct(eu.cura) : '×' + c)
-        poeDesligado(b, h.fase !== FASE_COMBATE || c <= 0 || falta)
-        poeDisplay(b, !eu.livre && !(eu.arvore[ARVORE_HAB[d.ops]] > 0) ? 'none' : '')
-        if (b.style.display === '') temOps = true
+        poeDesligado(b, !tr && (h.fase !== FASE_COMBATE || c <= 0 || falta))
+        poeDisplay(b, !tr && !eu.livre && !(eu.arvore[ARVORE_HAB[d.ops]] > 0) ? 'none' : '')
+        if (b.style.display === '' && !tr) temOps = true
       }
     }
     // aba OPS: some sem nenhuma carga comprada; abre sozinha quando o combate comeca
@@ -610,6 +628,7 @@ export class Interface {
     const t = this.telaArvore
     if (!t) return
     t.sp = h.sp
+    t.liberado = eu.livre ? NIVEL_MAX : eu.liberado
     if (!eu.livre && h.fase === FASE_PREP && !this.arvoreAbriu) { this.arvoreAbriu = true; t.abrir(eu.arvore, false) }
     if (t.aberta) t.sincronizar(eu.arvore)
     if (mudouFase && h.fase !== FASE_PREP && t.aberta) t.fechar()
@@ -619,6 +638,7 @@ export class Interface {
     const t = this.telaArvore, h = this.jogo.hud, eu = h?.jogadores[this.meuIndice]
     if (!t || !h || !eu) return
     t.sp = h.sp
+    t.liberado = eu.livre ? NIVEL_MAX : eu.liberado
     if (t.aberta) t.fechar()
     else t.abrir(eu.arvore, h.fase !== FASE_PREP)
   }
@@ -659,7 +679,29 @@ export class Interface {
   }
 
   // ---------------- ferramentas ----------------
+  /** nivel que libera a ferramenta quando o perfil deste jogador ainda nao chegou nele (0 = livre) */
+  private nivelTrancado(f: Ferramenta, eu = this.jogo.hud?.jogadores[this.meuIndice]): number {
+    if (!eu || eu.livre) return 0
+    const nv = nivelDaFerramenta(f)
+    return nv > eu.liberado ? nv : 0
+  }
+
+  /** cadeado em SVG e "NV. N" no lugar do custo; o botao segue tocavel (mostra a dica) */
+  private marcarTrancado(b: HTMLButtonElement, nv: number): void {
+    const v = String(nv)
+    if (b.dataset.trancado === v || (!nv && b.dataset.trancado === undefined)) return
+    b.classList.toggle('trancado', nv > 0)
+    b.querySelector('.cad')?.remove()
+    if (nv) { b.dataset.trancado = v; b.append(el('span', 'cad', `${icone('cadeado')}<b>NV. ${nv}</b>`)) } else delete b.dataset.trancado
+  }
+
   private escolher(f: Ferramenta): void {
+    const tr = f === 'ver' ? 0 : this.nivelTrancado(f)
+    if (tr) {
+      const d = this.defs.get(f)
+      this.dica(`<b>${d?.nome ?? f}</b> liberado no <b>nível ${tr}</b>. Vença o nível ${tr - 1} deste lado para usar.`)
+      return
+    }
     this.ferramenta = f
     this.pts = []
     this.ordemFogo = -1
@@ -770,7 +812,7 @@ export class Interface {
   private faseAntes = -1
   private iniciarArraste(f: Ferramenta, ev: PointerEvent): void {
     const tg = TIPO_GUARNICAO[f]
-    if (tg === undefined) return
+    if (tg === undefined || this.nivelTrancado(f)) return
     const x0 = ev.clientX, y0 = ev.clientY, id = ev.pointerId
     let ativo = false, fantasma: HTMLElement | null = null, alvo = -1
     // morteiro: cada predio tocado no arraste ganha um (enquanto houver dinheiro)

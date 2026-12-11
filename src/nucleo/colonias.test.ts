@@ -1,9 +1,10 @@
+import { fatorGanho } from './economia.ts'
 import { describe, expect, it } from 'vitest'
 import type { MapaCompacto } from './mapa.ts'
 import { Simulacao } from './sim.ts'
 import { FASE_COMBATE, FASE_FIM, FASE_PREP, TIME_EXERCITO, TIME_ZUMBI } from './mundo.ts'
 import { COLONIA, G_ATIRADOR, T_CIVIL, M_BAIACU, M_CORREDOR, M_ESTALADOR, MUTACOES, PODERES, T_SOLDADO, T_ZUMBI, Z_EMBOSCADA } from './constantes.ts'
-import { ARVORE_HORDA, H_BAIACUS, H_CARAPACA, H_COLMEIA, H_ESTALADORES, H_EXPANSAO, H_METABOLISMO, H_NINHADA, H_VORACIDADE, H_INSTINTO, H_FRENESI, H_NEVOA, H_CONTAGIO, N_ARVORE, SP_MAX, cargas, spGasto, validarArvore } from './arvore.ts'
+import { ARV_H, ARVORE_HORDA, H_BAIACUS, H_CARAPACA, H_COLMEIA, H_ESTALADORES, H_EXPANSAO, H_METABOLISMO, H_NINHADA, H_VORACIDADE, H_INSTINTO, H_FRENESI, H_NEVOA, H_CONTAGIO, N_ARVORE, SP_MAX, cargas, spGasto, validarArvore } from './arvore.ts'
 import { vizinhoLivre } from './colonias.ts'
 import { ferirPredio } from './desabamento.ts'
 
@@ -191,13 +192,13 @@ describe('arvore da horda', () => {
     expect(m.coloniasH.length).toBe(COLONIA.teto + 1)
     expect(m.jogadores[1].biomassa).toBe(1000 - 3 * Math.round(COLONIA.custo[M_CORREDOR] * 0.7))
     const h = s.hud()
-    expect(h.colonias[0].cada).toBeCloseTo(COLONIA.cada[M_CORREDOR] * 0.7)
+    expect(h.colonias[0].cada).toBeCloseTo(COLONIA.cada[M_CORREDOR] * ARV_H.ninhada)
     expect(PODERES.ninho.cada).toBeGreaterThan(0)
   })
 })
 
 describe('ramo de poderes da horda', () => {
-  it('Instinto encurta a recarga; Frenesi Sangrento e Nevoa Densa aumentam raio e duracao; Voracidade dobra a mordida', () => {
+  it('Instinto encurta a recarga; Frenesi Sangrento e Nevoa Densa aumentam raio e duracao; Voracidade rende mais por mordida', () => {
     const s = sim(true, true), m = s.m
     s.aplicar({ j: 1, k: 'arvore', a: arv(H_INSTINTO, H_FRENESI, H_NEVOA, H_CARAPACA, H_CONTAGIO, H_VORACIDADE) })
     m.fase = FASE_COMBATE; m.zumbisIniciados = true
@@ -205,11 +206,13 @@ describe('ramo de poderes da horda', () => {
     s.aplicar({ j: 1, k: 'nevoa', a: [250, 250] })
     expect(m.frenesis[0].r).toBeCloseTo(PODERES.frenesi.raio * 1.5)
     expect(m.frenesis[0].ate - m.passo).toBe(m.emPassos(PODERES.frenesi.dur * 2))
-    expect(m.nevoas[0].r).toBeCloseTo(PODERES.nevoa.raio * 1.5)
-    expect(m.jogadores[1].recargas.frenesi - m.passo).toBe(m.emPassos(PODERES.frenesi.recarga * 0.75))
+    expect(m.nevoas[0].r).toBeCloseTo(PODERES.nevoa.raio * ARV_H.nevoa[0])
+    expect(m.nevoas[0].ate - m.passo).toBe(m.emPassos(PODERES.nevoa.dur * ARV_H.nevoa[1]))
+    expect(m.jogadores[1].recargas.frenesi - m.passo).toBe(m.emPassos(PODERES.frenesi.recarga * ARV_H.instinto))
     const c = m.e.criar(T_CIVIL, 300, 200), b0 = m.jogadores[1].biomassa
     m.infectar(c, 1)
-    expect(m.jogadores[1].biomassa - b0).toBe(2)
+    // Voracidade x1,6, e a faixa Inicio da economia da x1,1 no ganho por mordida (economia.ts)
+    expect(m.jogadores[1].biomassa - b0).toBeCloseTo(ARV_H.voracidade * fatorGanho(m), 6)
   })
 })
 

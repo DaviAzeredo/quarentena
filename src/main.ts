@@ -1,3 +1,4 @@
+import { EXTRACAO } from './nucleo/extracao.ts'
 import '@fontsource/rajdhani/latin-500.css'
 import '@fontsource/rajdhani/latin-600.css'
 import '@fontsource/rajdhani/latin-700.css'
@@ -14,14 +15,14 @@ import { icone } from './ui/icones.ts'
 import { Jogo } from './jogo.ts'
 import { Interface } from './ui/interface.ts'
 import { Guia } from './ui/guia.ts'
-import { Comentarista, roteiroDe, roteiroOnline, type InfoSala } from './ui/roteiros.ts'
+import { Comentarista, roteiroDe, roteiroOnline, roteiroSurto, type InfoSala } from './ui/roteiros.ts'
 import { INES, MATRIZ } from './ui/retratos.ts'
 import { gerarCidade, type MapaCompacto } from './nucleo/mapa.ts'
 import { TIME_EXERCITO, TIME_ZUMBI, FASE_COMBATE, FASE_FIM } from './nucleo/mundo.ts'
 import type { Hud } from './nucleo/sim.ts'
 import { Relogio, type Lote } from './rede/driver.ts'
 import { Host, TransporteLocal, TransportePeer, codigoAleatorio, type ConfigSala, type Conexao, type MembroSala, type MsgRede, type Transporte } from './rede/sala.ts'
-import { NIVEIS, configDe, nivel, salaDoNivel } from './niveis.ts'
+import { NIVEIS, SURTO_DURACAO_S, configDe, nivel, salaDoNivel, salaDoSurto, surto } from './niveis.ts'
 import { conviteDaUrl, linkDaSala, modoDaSala, nomeLimpo } from './rede/convite.ts'
 import { LADOS, Perfis, armazemDoNavegador, type Lado } from './perfil.ts'
 
@@ -32,7 +33,11 @@ const menu = document.getElementById('menu') as HTMLElement
 /** o perfil deste aparelho (localStorage; sem ele, so da sessao) */
 const perfis = new Perfis(armazemDoNavegador())
 const params = new URLSearchParams(location.search)
+/** nivel liberado do perfil [exercito, horda]: vai na sala para trancar o que ainda nao abriu */
+const meuLib = (): [number, number] => [perfis.p.liberado.exercito, perfis.p.liberado.horda]
 let ladoMenu: Lado = 'exercito'
+/** menu: campanha (sobe a escada) ou Surto Curto (12 min num setor, nao grava) */
+let modoMenu: 'campanha' | 'curto' = 'campanha'
 
 async function carregarMapa(id: string, semente: number): Promise<MapaCompacto> {
   if (id === 'procedural') return gerarCidade(semente, 2100, 1800)
@@ -61,10 +66,13 @@ async function iniciarPartida(cfgSala: ConfigSala, membros: MembroSala[], meuIdx
   let mapa: MapaCompacto
   try { mapa = await carregarMapa(cfgSala.mapa, cfgSala.semente) } catch (e) { alert(String(e)); partidaAtual = null; mostrarMenu(); return }
   const cfg = configDe(membros, cfgSala)
+  // verificacao (so no servidor de dev): ?extS=N liga a Operacao Extracao e abre a janela N s depois do inicio
+  if (import.meta.env.DEV && params.has('extS')) { cfg.extracao = true; cfg.duracaoS = Number(params.get('extS')) + EXTRACAO.restanteS; cfg.metaVivos = EXTRACAO.emergencia }
   const jogo = new Jogo(canvas, mapa, cfg, meuIdx)
   const lado = ladoDe(membros[meuIdx]?.time)
   const nv = cfgSala.nivel ?? 0
-  const registrar = op.registrar !== false && nv > 0
+  const curto = !!cfgSala.curto
+  const registrar = op.registrar !== false && nv > 0 && !curto
   let relogio: Relogio | null = null
   const assinaturas = new Map<number, number>()
   const saida = (k: string, a: number[]) => {
@@ -90,12 +98,13 @@ async function iniciarPartida(cfgSala: ConfigSala, membros: MembroSala[], meuIdx
       rivais: membros.filter((m) => m.time !== eu?.time).map((m) => nomeLimpo(m.nome, 'Jogador ' + (i0(m) + 1))),
       host: nomeLimpo(membros[0]?.nome, 'Anfitrião'), souHost: meuIdx === 0,
     } : undefined
-    const ctx = { jogo, olho: ui, eu: meuIdx, guia, lado, sala }
+    const ctx = { jogo, olho: ui, eu: meuIdx, guia, lado, sala, nivel: curto ? undefined : nv }
     // online o tutorial (se aceito) vem adaptado: PRONTO de todos, sem pausa
     // toda partida o guia pergunta se o jogador quer o tutorial (ordem do dono: quem perdeu refaz);
     // o botao "com guia" do menu vai direto. Fim do roteiro marca o nivel 1 como visto (menu)
     guia.aoAcabarRoteiro = () => { perfis.p.guia[lado].roteiro1 = true; perfis.salvar() }
-    guia.roteiro(online ? roteiroOnline(ctx, nv) : roteiroDe(ctx, nv, !!op.guiaCompleto))
+    if (curto) { const s = surto(nv); guia.roteiro(roteiroSurto(ctx, nivel(nv).nome, s.prepS, s.metaVivos)) }
+    else guia.roteiro(online ? roteiroOnline(ctx, nv) : roteiroDe(ctx, nv, !!op.guiaCompleto))
     comentarista = new Comentarista(ctx)
   }
 
@@ -191,9 +200,10 @@ async function iniciarPartida(cfgSala: ConfigSala, membros: MembroSala[], meuIdx
 }
 
 /** comeca um nivel no solo */
-function comecarNivel(n: number, lado: Lado, guiaCompleto = false, registrar = true): void {
+function comecarNivel(n: number, lado: Lado, guiaCompleto = false, registrar = true, curto = false): void {
   telaCheia()
-  iniciarPartida(salaDoNivel(n), [{ id: 0, time: lado === 'horda' ? TIME_ZUMBI : TIME_EXERCITO, nome: 'Você' }], 0, 'solo', undefined, undefined, undefined, { guiaCompleto, registrar })
+  // atalho de teste (registrar false) joga com tudo aberto; o Surto Curto tranca pelo perfil mas nao grava
+  iniciarPartida(curto ? salaDoSurto(n) : salaDoNivel(n), [{ id: 0, time: lado === 'horda' ? TIME_ZUMBI : TIME_EXERCITO, nome: 'Você', ...(registrar ? { lib: meuLib() } : {}) }], 0, 'solo', undefined, undefined, undefined, { guiaCompleto, registrar })
 }
 
 // ------------------------------- menu -------------------------------
@@ -217,6 +227,7 @@ function mostrarMenu(): void {
   menu.classList.remove('oculto')
   const p = perfis.p, lado = ladoMenu, g = lado === 'horda' ? MATRIZ : INES
   menu.dataset.lado = lado
+  const curto = modoMenu === 'curto'
   const cards = NIVEIS.map((nv) => {
     const r = p.niveis[lado][nv.n - 1], aberto = nv.n <= p.liberado[lado]
     const est = lado === 'exercito' && r.vitorias ? `<span class="n-est">${[0, 1, 2].map((k) => `<i class="${k < r.estrelas ? 'ganha' : ''}">${icone('estrela')}</i>`).join('')}</span>` : ''
@@ -226,7 +237,7 @@ function mostrarMenu(): void {
       <button class="n-jogar" data-n="${nv.n}" ${aberto ? '' : 'disabled'}><span class="n-mapa">${svgTopografico(nv.semente * 31 + nv.n * 977, 120, 80, { picos: 2 + (nv.n % 3), aneis: 5, agua: nv.mapa !== 'procedural', grade: true })}<span class="n-num">${nv.n}</span></span>
         <span class="n-txt"><span class="n-cod">OP-0${nv.n} // RJ · ${nv.mapa.toUpperCase()}</span><b>${nv.nome}</b><small>${nv.resumo}</small>
         <span class="n-ameaca" title="ameaça">${[1, 2, 3, 4, 5].map((k) => `<i class="${k <= nv.n ? 'on' : ''}"></i>`).join('')}<em>AMEAÇA</em></span>
-        <span class="n-meta">${(nv.populacao / 1000).toLocaleString('pt-BR')} mil · <b>${nv.sp} SP</b> · ${fmtMin(nv.duracaoS)}</span>
+        <span class="n-meta">${((curto ? surto(nv.n).populacao : nv.populacao) / 1000).toLocaleString('pt-BR')} mil · <b>${nv.sp} SP</b> · ${fmtMin(curto ? SURTO_DURACAO_S : nv.duracaoS)}</span>
         <span class="n-rec">${rec}</span></span></button>
       ${nv.n === 1 && p.guia[lado].roteiro1 ? '<button class="n-guia" data-guia="1" title="Jogar o nível 1 com o guia completo">com guia</button>' : ''}
     </div>`
@@ -234,7 +245,8 @@ function mostrarMenu(): void {
   const t = p.totais[lado]
   menu.innerHTML = `<div class="m-fundo">${FUNDO_MENU}</div><div class="cartao"><span class="hud-cod">SYS.SEC // RJ-01</span>
     <div class="logo">${icone('biohazard', 'logo-ic')}<h1>QUARENTENA</h1><span class="carimbo">ZONA RESTRITA</span></div><p class="sub">Contenha o surto. Salve a cidade. Ou devore-a.</p>
-    <div class="m-lados"><button data-lado="exercito" class="azul${lado === 'exercito' ? ' on' : ''}">${icone('capacete')}<span>Exército</span></button><button data-lado="horda" class="verde${lado === 'horda' ? ' on' : ''}">${icone('biohazard')}<span>Horda</span></button></div>
+    <div class="m-topo"><div class="m-lados"><button data-lado="exercito" class="azul${lado === 'exercito' ? ' on' : ''}">${icone('capacete')}<span>Exército</span></button><button data-lado="horda" class="verde${lado === 'horda' ? ' on' : ''}">${icone('biohazard')}<span>Horda</span></button></div>
+      <div class="m-modo"><button data-modo="campanha" class="${curto ? '' : 'on'}"><span>Campanha</span></button><button data-modo="curto" class="${curto ? 'on' : ''}"><span>Surto Curto · 12 min</span></button></div></div>
     <div class="m-guia ${g.classe}${p.apresentado ? '' : ' primeira'}"><div class="g-retrato fala">${g.retrato}</div>
       <p><b>${g.nome}</b><br>${falaDoMenu(lado)}</p>${p.apresentado ? '' : '<button id="m-ok">Entendi</button>'}</div>
     <div class="escada">${cards}</div>
@@ -245,7 +257,8 @@ function mostrarMenu(): void {
   // a fala do guia no menu para de mexer a boca depois de um tempo
   setTimeout(() => menu.querySelector('.m-guia .g-retrato')?.classList.remove('fala'), 2600)
   menu.querySelectorAll<HTMLButtonElement>('[data-lado]').forEach((b) => { b.onclick = () => { ladoMenu = b.dataset.lado as Lado; mostrarMenu() } })
-  menu.querySelectorAll<HTMLButtonElement>('.n-jogar').forEach((b) => { b.onclick = () => { marcarApresentado(); comecarNivel(Number(b.dataset.n), lado) } })
+  menu.querySelectorAll<HTMLButtonElement>('[data-modo]').forEach((b) => { b.onclick = () => { modoMenu = b.dataset.modo === 'curto' ? 'curto' : 'campanha'; mostrarMenu() } })
+  menu.querySelectorAll<HTMLButtonElement>('.n-jogar').forEach((b) => { b.onclick = () => { marcarApresentado(); comecarNivel(Number(b.dataset.n), lado, false, true, curto) } })
   menu.querySelector<HTMLButtonElement>('[data-guia]')?.addEventListener('click', () => comecarNivel(1, lado, true))
   const ok = document.getElementById('m-ok')
   if (ok) ok.onclick = () => { marcarApresentado(); mostrarMenu() }
@@ -369,6 +382,7 @@ function menuOnline(): void {
     <label>Seu nome <input id="o-nome" type="text" enterkeyhint="done" autocomplete="nickname" maxlength="16" placeholder="Como os amigos te veem" value="${nomeLimpo(meuNome(), '')}"></label>
     <label>Seu lado <select id="o-time"><option value="0">Exército</option><option value="1">Horda</option></select></label>
     <label>Nível <select id="o-nivel">${opNiveis}</select></label>
+    <label>Partida <select id="o-modo"><option value="">Campanha</option><option value="curto">Surto Curto · 12 min</option></select></label>
     <label>Conexão <select id="o-tr"><option value="peer">Internet</option><option value="local">Abas deste aparelho (teste)</option></select></label>
     <div class="linha"><button id="o-criar" class="grande">Criar sala e convidar</button></div>
     <div class="linha"><input id="o-cod" type="text" enterkeyhint="done" placeholder="CÓDIGO" maxlength="5" autocapitalize="characters"><button id="o-entrar">Entrar com código</button></div>
@@ -379,7 +393,11 @@ function menuOnline(): void {
   const time = () => Number((document.getElementById('o-time') as HTMLSelectElement).value)
   const nome = () => { const n = nomeLimpo((document.getElementById('o-nome') as HTMLInputElement).value, ''); guardarNome(n); return n }
   ;(document.getElementById('o-volta') as HTMLButtonElement).onclick = mostrarMenu
-  ;(document.getElementById('o-criar') as HTMLButtonElement).onclick = () => criarSala(salaDoNivel(Number((document.getElementById('o-nivel') as HTMLSelectElement).value)), time(), local(), nome())
+  ;(document.getElementById('o-modo') as HTMLSelectElement).value = modoMenu === 'curto' ? 'curto' : ''
+  ;(document.getElementById('o-criar') as HTMLButtonElement).onclick = () => {
+    const n = Number((document.getElementById('o-nivel') as HTMLSelectElement).value), curto = (document.getElementById('o-modo') as HTMLSelectElement).value === 'curto'
+    criarSala(curto ? salaDoSurto(n) : salaDoNivel(n), time(), local(), nome())
+  }
   ;(document.getElementById('o-entrar') as HTMLButtonElement).onclick = () => {
     const codigo = (document.getElementById('o-cod') as HTMLInputElement).value.trim().toUpperCase()
     if (codigo.length === 5) entrarNaSala(codigo, local(), time(), nome())
@@ -398,6 +416,7 @@ async function criarSala(cfg: ConfigSala, time: number, local: boolean, nome: st
   telaEspera('Abrindo a sala…', 'Preparando o link de convite.', false)
   const host = new Host(local ? new TransporteLocal() : new TransportePeer(), codigoAleatorio(), time, cfg)
   if (nome) host.membros[0].nome = nome
+  host.membros[0].lib = meuLib()
   try { await host.abrir() } catch (e) { telaEspera('A sala não abriu', 'Sem conexão com o servidor de salas (' + nomeLimpo(String(e), 'erro') + '). Tente de novo.'); return }
   const convite = linkDaSala(location.href, host.codigo, local)
   const desenhar = () => lobby({
@@ -434,7 +453,7 @@ async function entrarNaSala(codigo: string, local: boolean, time: number, nome: 
   }
   try {
     conexao = await tr.entrar(codigo, aoMsg, () => { if (partidaAtual) alert('Quem criou a sala saiu.'); else telaEspera('A sala fechou', 'Quem criou a sala saiu ou fechou o jogo.') })
-    conexao.enviar({ t: 'oi', nome, time })
+    conexao.enviar({ t: 'oi', nome, time, lib: meuLib() })
   } catch {
     telaEspera('Sala não encontrada', `Ninguém está com a sala <span class="codigo">${codigo}</span> aberta agora. Confira o link ou peça um novo.`)
   }
@@ -455,7 +474,7 @@ function lobby(l: Lobby): void {
   const eu = l.membros.find((m) => m.id === l.meuId)
   menu.innerHTML = `<div class="m-fundo">${FUNDO_MENU}</div><div class="cartao sala"><span class="hud-cod">SYS.SEC // RJ-01</span>
     <h2>Sala <span class="codigo">${l.codigo}</span></h2>
-    ${nv ? `<p>Nível ${nv.n} · <b>${nv.nome}</b> · ${nv.sp} SP · ${fmtMin(nv.duracaoS)}</p>` : ''}
+    ${nv ? (l.cfg?.curto ? `<p><b>Surto Curto</b> · Nível ${nv.n} · <b>${nv.nome}</b> · ${(surto(nv.n).populacao / 1000).toLocaleString('pt-BR')} mil · ${nv.sp} SP · 12 min</p>` : `<p>Nível ${nv.n} · <b>${nv.nome}</b> · ${nv.sp} SP · ${fmtMin(nv.duracaoS)}</p>`) : ''}
     <div class="convite"><input id="l-link" readonly value="${l.convite}"><button id="l-conv" class="grande">${icone('online')} Convidar</button></div>
     <p class="mini" id="l-copiado">Mande o link para um ou mais amigos (até 4 pessoas). Quem abrir entra direto na sala.</p>
     <ul class="membros"></ul>
@@ -479,7 +498,7 @@ function lobby(l: Lobby): void {
 function atualizarListaLobby(l: Lobby): void {
   const lado = (t: number) => (t === TIME_EXERCITO ? '<b class="azul">Exército</b>' : '<b class="verde">Horda</b>')
   const ul = menu.querySelector('.membros'), modo = menu.querySelector('.modo')
-  if (ul) ul.innerHTML = l.membros.map((m) => `<li>${m.id === l.meuId ? '➤ ' : ''}${nomeLimpo(m.nome, 'Jogador')}${m.id === 0 ? ' (criou a sala)' : ''} · ${lado(m.time)}</li>`).join('')
+  if (ul) ul.innerHTML = l.membros.map((m) => `<li>${m.id === l.meuId ? '➤ ' : ''}${nomeLimpo(m.nome, 'Jogador')}${m.id === 0 ? ' (criou a sala)' : ''} · ${lado(m.time)}${m.lib ? ` · <span class="nv-lib">NV. ${m.lib[m.time === TIME_ZUMBI ? 1 : 0]}</span>` : ''}</li>`).join('')
   const md = modoDaSala(l.membros)
   if (modo) modo.innerHTML = md.modo === 'contra'
     ? '<b>Uns contra os outros:</b> exército de um lado, horda do outro.'

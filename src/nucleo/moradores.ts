@@ -1,4 +1,5 @@
 import { C_ABRIGADO, C_PANICO, CAMPO, CEL, T_CIVIL, T_SOLDADO } from './constantes.ts'
+import type { PredioInfo } from './grade.ts'
 import type { Mundo } from './mundo.ts'
 import { interiorDe, posicionarNoNivel } from './predios.ts'
 import { perigoEm } from './campos.ts'
@@ -34,16 +35,17 @@ const RAIO_EVACUA = 8
 export const ESTOQUE = { base: 25 * 60, porAndar: 4 * 60, sorteio: 40 * 60 }
 
 /** distribui `n` moradores pelos predios com porta, proporcional a area x andares (deterministico) */
-export function povoarPredios(m: Mundo, n: number): void {
+/** dentro: so os predios que passam recebem moradores (Surto Curto: o setor) */
+export function povoarPredios(m: Mundo, n: number, dentro?: (p: PredioInfo) => boolean): void {
   const ps = m.grade.predios
   let soma = 0
   const peso = new Float64Array(ps.length)
-  for (const p of ps) if (p.portas.length) { peso[p.id] = p.area * (p.andares + 1); soma += peso[p.id] }
+  for (const p of ps) if (p.portas.length && (!dentro || dentro(p))) { peso[p.id] = p.area * (p.andares + 1); soma += peso[p.id] }
   if (soma <= 0) return
   let dados = 0
   for (const p of ps) { const k = Math.floor((n * peso[p.id]) / soma); m.moradores[p.id] = k; dados += k }
   // o resto, sorteado pelo peso
-  const comPorta = ps.filter((p) => p.portas.length)
+  const comPorta = ps.filter((p) => p.portas.length && (!dentro || dentro(p)))
   for (let r = dados; r < n && comPorta.length; r++) m.moradores[comPorta[m.rng.i(comPorta.length)].id]++
   for (const p of ps) m.estoqueAte[p.id] = m.emPassos(ESTOQUE.base + ESTOQUE.porAndar * p.andares + (mistura(p.id * 7919 + 13) % ESTOQUE.sorteio))
 }
@@ -90,6 +92,9 @@ export function alarmar(m: Mundo, b: number): void {
   // quem fica tranca a porta: a horda tem que arrombar na rua, onde a tropa ve
   if (m.moradores[b] > f) m.trancaHp[b] = TRANCA_HP
 }
+
+/** Operacao Extracao: um morador atende a chamada e sai pela porta (em panico, rumo ao ponto) */
+export function sairDeCasa(m: Mundo, b: number): boolean { return sair(m, b, true) }
 
 /** um morador sai pela porta para a rua */
 function sair(m: Mundo, b: number, panico: boolean): boolean {

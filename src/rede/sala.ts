@@ -8,11 +8,12 @@ import { nomeLimpo } from './convite.ts'
  * (broker publico 0.peerjs.com, so para o aperto de mao; o jogo vai direto entre pares).
  * Nenhum dado do usuario sai: so o codigo aleatorio da sala.
  */
-export interface MembroSala { id: number; time: number; nome: string }
-export interface ConfigSala { mapa: string; populacao: number; semente: number; /** nivel 1..5 (decide SP e duracao); ausente nos atalhos de teste */ nivel?: number }
+/** lib: maior nivel que o perfil do aparelho liberou [exercito, horda] (ausente = tudo aberto; liberacao.ts) */
+export interface MembroSala { id: number; time: number; nome: string; lib?: [number, number] }
+export interface ConfigSala { mapa: string; populacao: number; semente: number; /** nivel 1..5 (decide SP e duracao); ausente nos atalhos de teste */ nivel?: number; /** Surto Curto: 12 min num setor do mapa do nivel (niveis.ts) */ curto?: boolean }
 
 export type MsgRede =
-  | { t: 'oi'; nome: string; time: number }
+  | { t: 'oi'; nome: string; time: number; lib?: number[] }
   | { t: 'boasvindas'; id: number }
   | { t: 'lobby'; membros: MembroSala[]; cfg: ConfigSala }
   | { t: 'time'; time: number }
@@ -114,6 +115,13 @@ export class TransportePeer implements Transporte {
   fechar(): void { this.peer?.destroy() }
 }
 
+/** nivel liberado que veio da rede: dois inteiros 1..5, senao nada (quem manda lixo joga com tudo aberto, como antes) */
+export function libLimpa(v: unknown): [number, number] | undefined {
+  if (!Array.isArray(v) || v.length !== 2) return undefined
+  const ok = (x: unknown) => typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= 5
+  return ok(v[0]) && ok(v[1]) ? [v[0], v[1]] : undefined
+}
+
 /** lado do host: lobby, carimbo de comandos, relay de lotes e checagem de desync */
 export class Host {
   membros: MembroSala[]
@@ -142,7 +150,8 @@ export class Host {
         if (m.t === 'oi' && id < 0) {
           id = Math.max(...this.membros.map((x) => x.id)) + 1
           const time = this.membros.filter((x) => x.time === m.time).length < 2 ? m.time : 1 - m.time
-          this.membros.push({ id, time, nome: nomeLimpo(m.nome, 'Jogador ' + (id + 1)) })
+          const lib = libLimpa(m.lib)
+          this.membros.push({ id, time, nome: nomeLimpo(m.nome, 'Jogador ' + (id + 1)), ...(lib ? { lib } : {}) })
           this.conexoes.set(id, c)
           c.enviar({ t: 'boasvindas', id })
           this.lobby()

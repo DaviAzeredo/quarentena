@@ -181,8 +181,9 @@ export class Pontos {
       uniforms: {
         uT: { value: 1 }, uEscala: { value: 800 },
         uPaleta: { value: PALETA.map(([c]) => cru(c)) },
-        uTam: { value: PALETA.map(([, t]) => t) },
-        uMin: { value: MIN_PX.slice() },
+        // Float32Array: lista JS em uniform1fv converte (aloca) a cada quadro
+        uTam: { value: Float32Array.from(PALETA, ([, t]) => t) },
+        uMin: { value: Float32Array.from(MIN_PX) },
         uDens: { value: 1 },
         uNevoaDens: { value: NEVOA_DENS },
         uNevoaCor: { value: cru(NEVOA_COR) },
@@ -284,7 +285,7 @@ export class Pontos {
   destacarEspeciais(ligar: boolean): void {
     if (ligar === this.destaque) return
     this.destaque = ligar
-    const u = this.mat.uniforms, tam = u.uTam.value as number[], min = u.uMin.value as number[], pal = u.uPaleta.value as THREE.Color[]
+    const u = this.mat.uniforms, tam = u.uTam.value as Float32Array, min = u.uMin.value as Float32Array, pal = u.uPaleta.value as THREE.Color[]
     for (const k of [9, 10, 11]) {
       tam[k] = PALETA[k][1] * (ligar ? 1.45 : 1)
       min[k] = ligar ? MIN_PX[k] * 1.9 : MIN_PX[k]

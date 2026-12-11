@@ -10,7 +10,7 @@ import { Simulacao } from '../src/nucleo/sim.ts'
 import { TIME_EXERCITO, TIME_ZUMBI, FASE_FIM } from '../src/nucleo/mundo.ts'
 import { PASSOS_POR_S } from '../src/nucleo/constantes.ts'
 import { gerarCidade } from '../src/nucleo/mapa.ts'
-import { NIVEIS, configDe } from '../src/niveis.ts'
+import { NIVEIS, configDe, salaDoSurto } from '../src/niveis.ts'
 
 const niveis = (process.argv[2] ?? '1,2,3').split(',').map(Number)
 const variantes = (process.argv[3] ?? 'exPassivo,exIA,hzPassiva,hzIA').split(',')
@@ -23,7 +23,8 @@ for (const n of niveis) {
     const time = v.startsWith('ex') ? TIME_EXERCITO : TIME_ZUMBI
     // exOnline: sala de dois humanos parados (exercito e horda), sem IA
     const membros = v === 'exOnline' ? [{ id: 0, time, nome: 'h' }, { id: 1, time: TIME_ZUMBI, nome: 'z' }] : [{ id: 0, time, nome: 'h' }]
-    const cfg = configDe(membros, { mapa: nv.mapa, populacao: nv.populacao, semente: process.argv[4] ? semente : nv.semente, nivel: n })
+    // CURTO=1: o Surto Curto do nivel (12 min num setor)
+    const cfg = process.env.CURTO ? configDe(membros, { ...salaDoSurto(n), ...(process.argv[4] ? { semente } : {}) }) : configDe(membros, { mapa: nv.mapa, populacao: nv.populacao, semente: process.argv[4] ? semente : nv.semente, nivel: n })
     if (v.endsWith('IA')) cfg.jogadores[0].humano = false
     if (process.env.ZPF) cfg.zumbisPorFoco = Number(process.env.ZPF)
     if (process.env.META) cfg.metaVivos = Number(process.env.META)
@@ -59,6 +60,6 @@ for (const n of niveis) {
     const r = m.resultado
     const h = s.hud()
     const lado = r ? (r.vencedor === TIME_EXERCITO ? 'EXERCITO' : 'HORDA') : 'nenhum'
-    console.log(`nivel ${n} ${v.padEnd(9)} -> ${lado.padEnd(8)} em ${(m.segundos() / 60).toFixed(1)} min | ${r?.motivo ?? ''} | VIVOS ${((m.nCivis + m.resgatados) / (m.civisIniciais || 1) * 100).toFixed(0)}% seguros ${(h.seguros / (h.civisIniciais || 1) * 100).toFixed(0)}% infect ${(h.infectados / (h.civisIniciais || 1) * 100).toFixed(0)}% zumbis ${m.nZumbis} | ${((performance.now() - t0) / 1000).toFixed(0)} s |${marcos}`)
+    console.log(`nivel ${n} ${v.padEnd(9)} -> ${lado.padEnd(8)} em ${(m.segundos() / 60).toFixed(1)} min | ${r?.motivo ?? ''} | VIVOS ${((m.nCivis + m.resgatados) / (m.civisIniciais || 1) * 100).toFixed(0)}% seguros ${(h.seguros / (h.civisIniciais || 1) * 100).toFixed(0)}% infect ${(h.infectados / (h.civisIniciais || 1) * 100).toFixed(0)}% zumbis ${m.nZumbis} | ${((performance.now() - t0) / 1000).toFixed(0)} s | ${m.extracao ? `extracao aos ${(m.extracao.desde / 150).toFixed(0)} min (${m.extracao.motivo}), base ${m.extracao.base}, evacuados ${m.extracao.evacuados} (${m.extracao.pontos.map((p) => p.evacuados).join('/')}), estrelas ${m.resultado?.estrelas ?? '-'} ` : ''}| doutrina ${m.doutrinas.map((d) => (d ? `${d.trocas} trocas, fim ${d.atual}` : '')).filter(Boolean).join(' ')} |${marcos}`)
   }
 }

@@ -25,6 +25,8 @@ export function passoCivis(m: Mundo): void {
       // calmo olha em volta a cada 4 passos (1,6 s): o campo de perigo cobre 18 m, folga de sobra
       if (((i + m.passo) & 3) === 0) {
         if (perigoEm(m, c) <= CAMPO.panico) { e.estado[i] = C_PANICO; e.timer[i] = 0 }
+        // Operacao Extracao: a chamada no radio poe quem esta no alcance de um ponto para correr
+        else if (m.extrCampo !== null && m.extrCampo[c] < m.extrAlcance && g.zona[c] === 0) { e.estado[i] = C_PANICO; e.timer[i] = 0; e.folego[i] = 200 }
         else if (e.folego[i] < 247) e.folego[i] += 8
         else if (g.zona[c] > 0) { e.estado[i] = C_SALVO }
         else if (rng.f() < 0.12) {
@@ -98,7 +100,8 @@ function civilPanico(m: Mundo, i: number, c: number, decide: boolean, algum: boo
     if (decide) segue = soldadoPerto(m, i, c)
     e.alvo[i] = segue
   }
-  if (pc > CAMPO.calma && !rumoPortao && segue < 0) { if (++e.timer[i] > m.emPassos(9)) { e.estado[i] = C_CALMO; e.vx[i] = 0; e.vy[i] = 0; return } } else e.timer[i] = 0
+  const rumoExtr = m.extrCampo !== null && m.extrCampo[c] < m.extrAlcance
+  if (pc > CAMPO.calma && !rumoPortao && !rumoExtr && segue < 0) { if (++e.timer[i] > m.emPassos(9)) { e.estado[i] = C_CALMO; e.vx[i] = 0; e.vy[i] = 0; return } } else e.timer[i] = 0
 
   // abrigo: porta de predio com zumbi perto
   const pd = g.portaDe[c]
@@ -136,6 +139,11 @@ function civilPanico(m: Mundo, i: number, c: number, decide: boolean, algum: boo
   if (g.corrX[c] !== 0 || g.corrY[c] !== 0) {
     const n = g.cel(e.x[i] + g.corrX[c] * CEL, e.y[i] + g.corrY[c] * CEL)
     if (!rumoHorda(m, n, pc)) { m.mover(i, g.corrX[c], g.corrY[c], vel, PASSA_CIVIL); return }
+  }
+  // rumo ao ponto de extracao aberto (nivel 5), mas nao por dentro da horda
+  if (rumoExtr && !(rumoPortao && m.seguranca[c] < m.extrCampo![c])) {
+    const n = descer(m.extrCampo!, W, H, g.tipo, PASSA_CIVIL, c)
+    if (n >= 0 && !rumoHorda(m, n, pc)) { m.moverParaCelula(i, n, vel, PASSA_CIVIL); return }
   }
   // rumo a zona (atravessa o muro), mas nao por dentro da horda
   if (m.temSeguranca && m.seguranca[c] < 2 * 90) {

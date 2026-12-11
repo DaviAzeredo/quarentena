@@ -1,3 +1,4 @@
+import { FAIXAS } from './economia.ts'
 import { describe, expect, it } from 'vitest'
 import type { MapaCompacto } from './mapa.ts'
 import { Simulacao } from './sim.ts'
@@ -111,9 +112,10 @@ describe('estalador', () => {
 describe('economia e barricada', () => {
   it('exercito ganha dinheiro por segundo', () => {
     const s = sim(mapa()), m = s.m
-    m.jogadores[0].dinheiro = 0
+    // acima do piso, na faixa Inicio (x1,2; economia.ts)
+    m.jogadores[0].dinheiro = 5000
     for (let t = 0; t < 25; t++) s.passoMundo() // 10 s
-    expect(m.jogadores[0].dinheiro).toBeCloseTo(RENDA.porSegundo * 10, 0)
+    expect(m.jogadores[0].dinheiro).toBeCloseTo(5000 + RENDA.porSegundo * 10 * FAIXAS[0].passiva, 0)
   })
   it('barricada inteira nao se compra de novo; danificada so cobra o conserto', () => {
     const s = sim(mapa([predio(200, 200)])), m = s.m

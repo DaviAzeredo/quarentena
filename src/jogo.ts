@@ -11,7 +11,7 @@ import { Predios } from './render/predios.ts'
 import { Contexto } from './render/contexto.ts'
 import { Postos } from './render/postos.ts'
 import { CORES_DONO, Pontos } from './render/pontos.ts'
-import { Estruturas } from './render/estruturas.ts'
+import { Estruturas, anel } from './render/estruturas.ts'
 import { Efeitos } from './render/efeitos.ts'
 import { MapaLuz } from './render/mapaLuz.ts'
 import { ligarGestos } from './entrada/gestos.ts'
@@ -229,6 +229,16 @@ export class Jogo {
     this.efeitos.naves(d.aeronaves)
     this.hud = d.hud
     this.luzAlvo = d.hud.luz
+    // Surto Curto: a camera abre no setor e um anel marca a borda (uma vez; o setor nao muda)
+    if (d.hud.setor && !this.setorMarcado) {
+      const s = d.hud.setor
+      this.setorMarcado = true
+      this.centralizar(s.x, s.y, s.r * 2.4)
+      const borda = anel(s.r, 0xe2e8f0, 0.45, 128)
+      borda.position.set(s.x, 0.4, -s.y)
+      this.cena.scene.add(borda)
+    }
+    if (d.hud.extracao) this.marcarExtracao(d.hud.extracao)
     this.postos.atualizar(d.hud.unidades)
     try {
       if (d.estruturas) { this.snapshot = d.estruturas; this.estruturas.visaoTime = meu; this.estruturas.atualizar(d.estruturas); this.predios.desabados(d.estruturas.desabados) }
@@ -358,6 +368,23 @@ export class Jogo {
     this.previa.clear()
   }
 
+  private setorMarcado = false
+  /** Operacao Extracao: por ponto, um anel por estado (embarcando, lento, bloqueado) e a area do bonus da horda */
+  private extrAneis: THREE.LineLoop[][] | null = null
+  private marcarExtracao(ex: NonNullable<Hud['extracao']>): void {
+    if (!this.extrAneis) {
+      this.extrAneis = ex.pontos.map((p) => {
+        const r = [anel(p.r, 0x22c55e, 1, 64), anel(p.r, 0xf59e0b, 1, 64), anel(p.r, 0xef4444, 1, 64), anel(150, 0xe2e8f0, 0.25, 96)]
+        for (const a of r) { a.position.set(p.x, 0.5, -p.y); this.cena.scene.add(a) }
+        return r
+      })
+    }
+    for (let k = 0; k < ex.pontos.length; k++) {
+      const r = this.extrAneis[k]
+      if (!r) continue
+      for (let s = 0; s < 3; s++) r[s].visible = ex.pontos[k].estado === s
+    }
+  }
   centralizar(x: number, y: number, dist?: number): void { this.cena.alvoX = x; this.cena.alvoY = y; if (dist) this.cena.dist = dist }
 
   parar(): void { this.rodando = false; this.cena.renderer.setAnimationLoop(null); this.worker.terminate(); this.cena.renderer.dispose() }

@@ -1,3 +1,6 @@
+import { EXTRACAO, fracaoEvacuada, passoExtracao, vivosTotais } from './extracao.ts'
+import { FAIXAS, faixa, fatorPassiva } from './economia.ts'
+import { NIVEL_MAX, nivelDoComando } from './liberacao.ts'
 import { alcanceDe } from './alcance.ts'
 import { criarNavio, passoNavios } from './navio.ts'
 import { criarEspecial, passoEspeciais } from './especiais.ts'
@@ -7,7 +10,7 @@ import { aplicarArvore, cargas, temNo, R1A1, SP_MAX } from './arvore.ts'
 import { cadaColonia, criarColonia, evoluirColonia, geradoresVivos, passoColonias, passoDaLeva, precoEvoluir, removerColonia } from './colonias.ts'
 import { criarArmadilhaH, detonarH, passoArmadilhasH } from './armadilhasHorda.ts'
 import { passoEstouros } from './mutantes.ts'
-import { COR_MUTACAO, ARMADILHAS, META_SEGUROS, C_ABRIGADO, C_CALMO, C_HOLD, C_PANICO, C_SALVO, CEL, DT, GUARNICOES, M_ESTALADOR, NIVEL, OCULTO_EXERCITO, PASSOS_POR_S, PE_DIREITO, RENDA, U_DANO, Z_EMBOSCADA, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI } from './constantes.ts'
+import { COR_MUTACAO, ARMADILHAS, META_SEGUROS, C_ABRIGADO, C_CALMO, C_HOLD, C_PANICO, C_SALVO, CEL, DT, GUARNICOES, M_ESTALADOR, NIVEL, OCULTO_EXERCITO, PASSOS_POR_S, PE_DIREITO, RENDA, TICKS_POR_S, U_DANO, Z_EMBOSCADA, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI } from './constantes.ts'
 import { atualizarCampos, sincronizarGrossa } from './campos.ts'
 import { ORDEM, ordenarZumbis } from './ordem.ts'
 import { acido, despertar, esporos, frenesi, naNevoa, nevoa, ninho, passoPoderes } from './poderes.ts'
@@ -78,10 +81,16 @@ export interface Hud {
   sp: number; duracaoS: number
   /** meta de vivos no fim do tempo (nivel); 0 = regra das 2 h (75% seguros) */
   metaVivos: number
+  /** Surto Curto: setor com civis (null = mapa inteiro) e preparacao com relogio (s; 0 = sem relogio) */
+  setor: { x: number; y: number; r: number } | null; prepS: number
+  /** faixa da economia (0 Inicio, 1 Meio, 2 Fim; economia.ts) e doutrina de cada exercito da IA (-1 = nenhuma; doutrina.ts) */
+  faixa: number; doutrinas: number[]
+  /** Operacao Extracao aberta (nivel 5): pontos (estado 0 embarcando, 1 lento, 2 bloqueado), evacuados e a meta em civis */
+  extracao: { pontos: { x: number; y: number; r: number; estado: number; evacuados: number }[]; evacuados: number; meta: number; duas: number; desdeS: number; motivo: string } | null
   civis: number; zumbis: number; soldados: number; civisIniciais: number
   infectados: number; mortos: number; resgatados: number; zumbisMortos: number
   salvos: number; panico: number; abrigados: number
-  jogadores: { time: number; humano: boolean; pronto: boolean; dinheiro: number; biomassa: number; recargas: Record<string, number>; melhorias: number[]; arvore: number[]; cargas: number[]; livre: boolean; cura: number; curaPronta: boolean; mutacoes: number }[]
+  jogadores: { time: number; humano: boolean; pronto: boolean; dinheiro: number; biomassa: number; recargas: Record<string, number>; melhorias: number[]; arvore: number[]; cargas: number[]; livre: boolean; cura: number; curaPronta: boolean; mutacoes: number; liberado: number }[]
   guarnicoes: number[] // [id, municao, pentes(-1 = infinito), soldados, ...]
   esquadroes: number[] // [id, x, y, z, modo, soldados, dono, hpMedio, zumbisPerto, ...]
   portas: number[] // [predio, hp, ...] barricadas de porta de pe
@@ -141,6 +150,8 @@ export class Simulacao {
     const m = this.m
     for (const c of cmds) this.aplicar(c)
     m.tick++
+    // Surto Curto: a preparacao tem relogio (o PRONTO so adianta); conta em ticks, igual em todos os pares
+    if (m.fase === FASE_PREP && m.cfg.prepS && m.tick >= m.cfg.prepS * TICKS_POR_S) this.iniciarCombate()
     if (m.fase !== FASE_COMBATE) return
     m.acumulador += m.velocidade
     while (m.acumulador >= 2) { m.acumulador -= 2; this.passoMundo(); if (m.fase !== FASE_COMBATE) { m.acumulador = 0; break } }
@@ -150,6 +161,9 @@ export class Simulacao {
     const m = this.m, a = c.a, j = c.j
     if (!m.jogadores[j] || !Array.isArray(a) || a.length > 64 || !a.every((v) => typeof v === 'number' && Number.isFinite(v))) return
     if (m.fase === FASE_FIM) return
+    // ferramenta acima do nivel do perfil deste jogador: trancada (cada um com o seu, liberacao.ts)
+    const jl = m.jogadores[j]
+    if (jl.humano && !jl.livre && jl.liberado < NIVEL_MAX) { const nv = nivelDoComando(c.k, a); if (nv > jl.liberado) { m.msg(j, 'Liberado no nível ' + nv); return } }
     switch (c.k) {
       case 'pronto':
         m.jogadores[j].pronto = true
@@ -254,8 +268,10 @@ export class Simulacao {
     iaDefesaPasso(m)
     iaHordaPasso(m)
     if (m.passo % 5 === 0) {
-      for (const jog of m.jogadores) if (jog.time === TIME_EXERCITO) jog.dinheiro += RENDA.porSegundo * 5 * DT
-      m.contarPopulacao(); this.recontar(); this.checarFim()
+      for (const jog of m.jogadores) if (jog.time === TIME_EXERCITO) jog.dinheiro += RENDA.porSegundo * (m.cfg.renda ?? 1) * fatorPassiva(m, jog) * 5 * DT
+      m.contarPopulacao(); this.recontar()
+      if (m.cfg.extracao) passoExtracao(m, m.nCivis - this.contagem.salvos)
+      this.checarFim()
     }
   }
 
@@ -284,20 +300,25 @@ export class Simulacao {
     if (m.nZumbis === 0 && m.cfg.tutorial && renascerNosFocos(m) > 0) return
     // colonia ou ninho de pe ainda e horda: o exercito tem que limpar os predios (e fica sabendo, a cada 30 s)
     if (m.nZumbis === 0 && geradoresVivos(m) && m.passo % 75 === 0) for (const jog of m.jogadores) if (jog.time === TIME_EXERCITO) m.msg(jog.id, 'Nenhum zumbi de pé, mas a horda tem colônia ou ninho: limpe os prédios dela')
-    if (m.nZumbis === 0 && !geradoresVivos(m)) { vencedor = TIME_EXERCITO; motivo = 'Surto contido: nenhum zumbi de pe' }
+    const ext = m.extracao
+    if (ext && ext.evacuados >= ext.base * EXTRACAO.meta) { vencedor = TIME_EXERCITO; motivo = 'Extração concluída: meta de evacuados' }
+    else if (m.nZumbis === 0 && !geradoresVivos(m)) { vencedor = TIME_EXERCITO; motivo = 'Surto contido: nenhum zumbi de pe' }
     else if (m.nCivis === 0) { vencedor = TIME_ZUMBI; motivo = 'Contaminacao total: nenhum civil restou' }
     else if (m.segundos() >= (m.cfg.duracaoS ?? DURACAO_MAX_S)) {
       const seguros = m.civisIniciais ? (this.contagem.salvos + m.resgatados) / m.civisIniciais : 0
-      const vivosT = m.civisIniciais ? (m.nCivis + m.resgatados) / m.civisIniciais : 0
+      const vivosT = m.civisIniciais ? vivosTotais(m) / m.civisIniciais : 0
       const meta = m.cfg.metaVivos
       const contido = m.nZumbis <= m.civisIniciais * 0.01 || (meta !== undefined ? vivosT >= meta : seguros >= META_SEGUROS)
       if (contido) { vencedor = TIME_EXERCITO; motivo = 'Tempo esgotado: surto sob controle' }
-      else { vencedor = TIME_ZUMBI; motivo = 'Tempo esgotado: surto fora de controle' }
+      else { vencedor = TIME_ZUMBI; motivo = m.cfg.extracao ? 'Tempo esgotado: evacuação impedida' : 'Tempo esgotado: surto fora de controle' }
     }
     if (vencedor < 0) return
-    const vivos = m.nCivis + m.resgatados
+    const vivos = vivosTotais(m)
     const pct = m.civisIniciais ? vivos / m.civisIniciais : 0
-    const estrelas = vencedor === TIME_EXERCITO ? (pct >= 0.75 ? 3 : pct >= 0.5 ? 2 : pct >= 0.25 ? 1 : 0) : 0
+    // nivel 5: estrelas pela evacuacao (1 = emergencia, 4% vivos; 2 com 12% evacuados; 3 com 25%)
+    const ev = fracaoEvacuada(m)
+    const contido = m.nZumbis <= m.civisIniciais * 0.01
+    const estrelas = vencedor !== TIME_EXERCITO ? 0 : m.cfg.extracao ? (contido || ev >= EXTRACAO.meta ? 3 : ev >= EXTRACAO.duasEstrelas ? 2 : 1) : (pct >= 0.75 ? 3 : pct >= 0.5 ? 2 : pct >= 0.25 ? 1 : 0)
     m.resultado = { vencedor, motivo, estrelas, salvosPct: pct, infectadosPct: m.civisIniciais ? m.infectados / m.civisIniciais : 0 }
     m.fase = FASE_FIM
     m.versaoEstruturas++
@@ -325,6 +346,8 @@ export class Simulacao {
     if (m.mem) m.mem.assinar(mix)
     if (m.cmdHorda) { mix(m.cmdHorda.ondas); mix(m.cmdHorda.planosEscolhidos.length) }
     if (m.cmdExercito) { mix(m.cmdExercito.pontesDerrubadas); mix(m.cmdExercito.planosEscolhidos.length) }
+    for (const d of m.doutrinas) if (d) mix(d.atual * 31 + d.trocas)
+    if (m.extracao) { mix(m.extracao.evacuados); mix(m.extracao.desde); for (const p of m.extracao.pontos) mix(p.estado * 7 + (p.x | 0)) }
     for (const nv of m.navios) { mix(nv.id); mix(nv.x); mix(nv.y); mix(nv.tiros) }
     for (const s of m.especiais) { mix(s.id); mix(s.predio); mix(s.tipo); mix(s.prox); mix(Math.round(s.feito * 1e6)); mix(s.esquadroes.length) }
     for (const jog of m.jogadores) { mix(Math.round(jog.cura * 1e6)); mix(jog.curaPronta ? 1 : 0) }
@@ -384,9 +407,9 @@ export class Simulacao {
         const rec: Record<string, number> = {}
         for (const k in j.recargas) { const r = (j.recargas[k] - m.passo) / PASSOS_POR_S; if (r > 0) rec[k] = r }
         return { time: j.time, humano: j.humano, pronto: j.pronto, dinheiro: Math.floor(j.dinheiro), biomassa: Math.floor(j.biomassa), recargas: rec, melhorias: j.melhorias.slice(),
-          arvore: Array.from(j.arvore), cargas: [0, 1, 2, 3, 4].map((h) => cargas(m, j.id, h)), livre: j.livre, cura: j.cura, curaPronta: j.curaPronta, mutacoes: j.mutacoes }
+          arvore: Array.from(j.arvore), cargas: [0, 1, 2, 3, 4].map((h) => cargas(m, j.id, h)), livre: j.livre, cura: j.cura, curaPronta: j.curaPronta, mutacoes: j.mutacoes, liberado: j.liberado }
       }),
-      guarnicoes: [], esquadroes: [], portas: [], patamares: [], renda: RENDA.porSegundo,
+      guarnicoes: [], esquadroes: [], portas: [], patamares: [], renda: RENDA.porSegundo * (m.cfg.renda ?? 1) * FAIXAS[faixa(m)].passiva, extracao: m.extracao ? { pontos: m.extracao.pontos.map((p) => ({ x: p.x, y: p.y, r: EXTRACAO.raio, estado: p.estado, evacuados: p.evacuados })), evacuados: m.extracao.evacuados, meta: Math.ceil(m.extracao.base * EXTRACAO.meta), duas: Math.ceil(m.extracao.base * EXTRACAO.duasEstrelas), desdeS: m.extracao.desde / PASSOS_POR_S, motivo: m.extracao.motivo } : null, faixa: faixa(m), doutrinas: m.jogadores.map((j) => m.doutrinas[j.id]?.atual ?? -1), setor: m.setor, prepS: m.cfg.prepS ?? 0,
       segHp: m.segmentos.map((s) => (s.rompido ? 0 : Math.max(1, Math.round((100 * s.hp) / s.hpMax)))),
       resultado: m.resultado,
       mensagens: msgs,
@@ -463,7 +486,7 @@ export class Simulacao {
       desabados: Array.from(m.desabado.keys()).filter((b) => m.desabado[b]),
       escombros: m.escombros.slice(),
       guarnicoes: m.guarnicoes.map((g) => ({ id: g.id, predio: g.predio, andar: g.andar, tipo: g.tipo, dono: g.dono, ativa: g.ativa, movel: g.movel, nivel: g.nivel, bx: g.borda ? g.borda.x : NaN, by: g.borda ? g.borda.y : NaN })),
-      holds: m.holds.map((h) => ({ x: h.x, y: h.y, rExt: h.rExt, rInt: h.rInt, dono: h.dono })),
+      holds: m.holds.filter((h) => h.dono >= 0).map((h) => ({ x: h.x, y: h.y, rExt: h.rExt, rInt: h.rInt, dono: h.dono })),
       corredores: m.corredores.map((c) => ({ pts: c.pts, dono: c.dono })),
       focos: m.focos.map((f) => ({ ...f })),
       marcas: m.marcas.map((k) => ({ x: k.x, y: k.y, dono: k.dono })),

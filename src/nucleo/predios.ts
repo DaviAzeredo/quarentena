@@ -452,7 +452,7 @@ function zumbiDentro(m: Mundo, it: Interior, b: number, i: number, nAlvos: numbe
     if (dx * dx + dy * dy + dz * dz < 0.9) {
       m.mordeu(e.sub[i])
       if (e.tipo[melhor] === T_CIVIL) m.infectar(melhor, e.dono[i])
-      else { const hp = e.hp[melhor] - MUTACOES[e.sub[i]].ataque; if (hp <= 0) m.infectar(melhor, e.dono[i]); else e.hp[melhor] = hp; e.timer[i] = 2 }
+      else { const hp = e.hp[melhor] - m.danoEm(melhor, MUTACOES[e.sub[i]].ataque); if (hp <= 0) m.infectar(melhor, e.dono[i]); else e.hp[melhor] = hp; e.timer[i] = 2 }
       return
     }
     if (mesmo) { moverLaje(m, it, i, dx, dy, velLaje(m, i)); return }

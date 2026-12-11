@@ -5,6 +5,7 @@ import { FASE_COMBATE, FASE_PREP } from '../nucleo/mundo.ts'
 import { CEL, E_HOSPITAL, G_ATIRADOR, PE_DIREITO, PODERES } from '../nucleo/constantes.ts'
 import { H_COLMEIA, H_ESTALADORES, R2, R2A1, R3 } from '../nucleo/arvore.ts'
 import type { Lado } from '../perfil.ts'
+import { nivel } from '../niveis.ts'
 import type { Base, Batida, Guia } from './guia.ts'
 
 /*
@@ -16,7 +17,8 @@ import type { Base, Batida, Guia } from './guia.ts'
 export interface OlhoGuia { readonly arvoreAberta: boolean; readonly selecionado: boolean }
 /** partida com amigos: quem esta do meu lado, quem esta contra, quem manda no tempo */
 export interface InfoSala { modo: 'sozinho' | 'juntos' | 'contra'; aliados: string[]; rivais: string[]; host: string; souHost: boolean }
-export interface Ctx { jogo: Jogo; olho: OlhoGuia; eu: number; guia: Guia; lado: Lado; sala?: InfoSala }
+/** nivel: o da partida (as falas reativas mudam por mapa); sem ele, so as gerais */
+export interface Ctx { jogo: Jogo; olho: OlhoGuia; eu: number; guia: Guia; lado: Lado; sala?: InfoSala; nivel?: number }
 
 // ------------------------------------------------------------------ pontos do mapa para o guia apontar
 
@@ -310,44 +312,74 @@ export function perguntaTutorial(c: Ctx, sim: () => Batida[], nao: () => Batida[
 /** a licao do SP: com a arvore aberta aponta o contador de SP; fechada, o botao Arvore */
 const arvOuBotao = (): string => (document.querySelector('.arvore:not(.oculto)') ? '.arvore .arv-sp' : '.acoes .arv')
 
+/** a linha do objetivo do nivel (meta e tempo da tabela NIVEIS) */
+function objetivo(n: number, ex: boolean): Batida {
+  const nv = nivel(n), pct = Math.round(nv.metaVivos * 100), min = Math.round(nv.duracaoS / 60)
+  const tempo = min >= 60 ? `${min / 60} h` : `${min} min`
+  return { fala: ex
+    ? `Objetivo: chegar ao fim de <b>${tempo}</b> com pelo menos <b>${pct}%</b> dos civis vivos. Câmbio.`
+    : `Nosso objetivo: em <b>${tempo}</b>, deixar menos de <b>${pct}%</b> deles vivos.` }
+}
+
 const BRIEF_EXERCITO: Record<number, Batida[]> = {
-  1: [{ fala: 'Ilha do Fundão de novo. Você conhece o terreno. Câmbio.' }],
+  1: [{ fala: 'Ilha do Fundão de novo. Você conhece o terreno: campus aberto e poucas pontes. Câmbio.' }],
   2: [
     { fala: 'Nível 2: a <b>Cidade do rio</b>. As pontes são gargalos: segure-as e você segura o bairro.' },
     { alvo: { sel: arvOuBotao }, fala: 'Agora são <b>15 SP</b>. Experimente o <b>Morteiro</b> (dano em área, arraste sobre prédios) ou a Engenharia com <b>C4</b> numa ponte.' },
   ],
   3: [
     { fala: 'Nível 3: <b>Copacabana</b>. Prédios colados e ruas estreitas. Um sniper alto cobre quarteirões.' },
-    { alvo: { sel: arvOuBotao }, fala: '<b>20 SP</b>: <b>Arquitetura Defensiva</b> dá alcance pelo tamanho do prédio, e a <b>Torreta</b> segura uma rua sozinha. O <b>Incendiário</b> cria uma linha que eles não atravessam.' },
+    { alvo: { sel: arvOuBotao }, fala: '<b>20 SP</b>: <b>Arquitetura Defensiva</b> dá alcance pelo tamanho do prédio e protege quem está dentro, e a <b>Torreta</b> segura uma rua sozinha. O <b>Incendiário</b> cria uma linha que eles não atravessam.' },
   ],
   4: [
-    { fala: 'Nível 4: <b>Zona Sul</b>. Cem mil pessoas e várias frentes ao mesmo tempo.' },
+    { fala: 'Nível 4: <b>Zona Sul</b>. Cem mil pessoas e várias frentes ao mesmo tempo: Leme, Ipanema, Lagoa.' },
     { alvo: { botao: 'base' }, fala: 'Uma <b>Base militar</b> gera esquadrões sozinha. Com <b>25 SP</b>, o <b>Obus</b> alcança o mapa inteiro.' },
   ],
   5: [
     { fala: 'Nível 5: as <b>Ilhas</b>. Duzentas mil pessoas, sessenta quilômetros quadrados. É a missão final.' },
+    { fala: 'Quando faltarem 20 minutos, ou se os vivos caírem a 15%, abro a <b>Operação Extração</b>: três pontos de embarque. Leve gente até eles e não deixe zumbi encostar sem tropa por perto.' },
+    { fala: '<b>12%</b> evacuados valem duas estrelas; <b>25%</b> encerram a missão na hora. Se tudo falhar, segure <b>4%</b> vivos até o fim.' },
     { alvo: { sel: arvOuBotao }, fala: '<b>30 SP</b>: árvore inteira. O <b>Navio</b> só anda na água, e <b>A Cura</b> exige um hospital com a pesquisa pronta. Boa sorte. Câmbio.' },
   ],
 }
 
 const BRIEF_HORDA: Record<number, Batida[]> = {
-  1: [{ fala: 'A ilha de novo. Ainda tem carne aqui.' }],
+  1: [{ fala: 'Voltamos à ilha. Ainda sentimos carne aqui.' }],
   2: [
     { fala: 'A <b>Cidade do rio</b>. Eles vão explodir as pontes para nos segurar.' },
-    { alvo: { sel: arvOuBotao }, fala: '<b>15 SP</b>. A <b>Ninhada</b> faz as colônias gerarem mais rápido. O <b>Ácido</b> derrete o portão que fecha a ponte.' },
+    { alvo: { sel: arvOuBotao }, fala: '<b>15 SP</b>. A <b>Ninhada</b> faz nossas colônias gerarem mais rápido. O <b>Ácido</b> derrete o portão que fecha a ponte.' },
   ],
   3: [
-    { fala: '<b>Copacabana</b>. Prédios colados. Um <b>Escalador</b> entra pela janela.' },
-    { alvo: { sel: arvOuBotao }, fala: '<b>20 SP</b>: <b>Ninhada</b> e depois <b>Expansão</b>. As colônias se espalham sozinhas de prédio em prédio.' },
+    { fala: '<b>Copacabana</b>. Prédios colados. Nossos <b>Escaladores</b> entram pela janela.' },
+    { alvo: { sel: arvOuBotao }, fala: '<b>20 SP</b>: <b>Ninhada</b> e depois <b>Expansão</b>. Nossas colônias se espalham sozinhas de prédio em prédio.' },
   ],
   4: [
-    { fala: '<b>Zona Sul</b>. Muitas frentes, muitas presas.' },
-    { alvo: { sel: arvOuBotao }, fala: '<b>25 SP</b>. <b>Névoa Densa</b> esconde a massa inteira; <b>Frenesi Sangrento</b> alcança quem foge.' },
+    { fala: '<b>Zona Sul</b>. Muitas frentes, muitas presas. Eles não conseguem guardar todas.' },
+    { alvo: { sel: arvOuBotao }, fala: '<b>25 SP</b>. <b>Névoa Densa</b> esconde a nossa massa inteira; <b>Frenesi Sangrento</b> alcança quem foge.' },
   ],
   5: [
     { fala: 'As <b>Ilhas</b>. Duzentas mil. Tudo isso será nós.' },
-    { alvo: { sel: arvOuBotao }, fala: '<b>30 SP</b>. <b>Contágio</b> barateia o novo foco; <b>Voracidade</b> dobra a biomassa de cada mordida.' },
+    { fala: 'No fim eles vão tentar fugir pelo ar: três <b>pontos de extração</b>. Cercamos os pontos; cada mordida perto deles vale o <b>dobro</b>.' },
+    { alvo: { sel: arvOuBotao }, fala: '<b>30 SP</b>. <b>Contágio</b> barateia o novo foco; <b>Voracidade</b> rende mais biomassa a cada mordida.' },
   ],
+}
+
+/** briefing do nivel: as falas do personagem e a linha do objetivo */
+export function briefing(n: number, ex: boolean): Batida[] {
+  const b = (ex ? BRIEF_EXERCITO : BRIEF_HORDA)[n]
+  return b ? [...b, objetivo(n, ex)] : []
+}
+
+/** Surto Curto: duas falas na preparacao (o relogio corre; o surto comeca sozinho) */
+export function roteiroSurto(c: Ctx, nome: string, prepS: number, meta: number): Batida[] {
+  const ex = c.lado === 'exercito', pct = Math.round(meta * 100)
+  return ex ? [
+    { fala: `<b>Surto Curto</b> em ${nome}: um setor isolado, doze minutos. Você tem <b>${prepS} s</b> para montar a defesa; depois o surto começa sozinho.` },
+    { fala: `Dia e noite passam rápido. Segure pelo menos <b>${pct}%</b> dos civis vivos até o fim. Câmbio.` },
+  ] : [
+    { fala: `<b>Surto Curto</b>. Um pedaço de ${nome}, doze minutos. Escolha os focos dentro do anel: em <b>${prepS} s</b> a fome começa.` },
+    { fala: `Deixe menos de <b>${pct}%</b> deles vivos antes do fim. Rápido.` },
+  ]
 }
 
 /** roteiro de abertura: nivel 1 na primeira vez e completo; senao o briefing do nivel */
@@ -358,7 +390,7 @@ export function roteiroDe(c: Ctx, nivel: number, direto = false): Batida[] {
   if (direto) return r
   // sempre pergunta, em qualquer nivel (quem perdeu o tutorial pode fazer de novo). No nivel 1 a
   // apresentacao e a da ilha; nos outros, generica (as falas da ilha nao servem)
-  const brief = (ex ? BRIEF_EXERCITO : BRIEF_HORDA)[nivel] ?? []
+  const brief = briefing(nivel, ex)
   if (nivel === 1) return [r[0], perguntaTutorial(c, () => r.slice(1), () => [])]
   const ola: Batida = { fala: ex ? 'Aqui é a <b>Capitã Inês Ribeiro</b>, Comando da Quarentena.' : 'Nós somos a <b>Matriz</b>. Cada mordida é mais um de nós.' }
   return [ola, perguntaTutorial(c, () => r.slice(2), () => brief)]
@@ -366,13 +398,57 @@ export function roteiroDe(c: Ctx, nivel: number, direto = false): Batida[] {
 
 // ------------------------------------------------------------------ falas reativas
 
+/**
+ * Reacoes por mapa: o inicio do combate, a metade do tempo e um quarto da cidade infectado, na voz
+ * de cada guia ([exercito, horda]; a Matriz fala sempre no plural).
+ */
+export const FALAS_NIVEL: Record<number, { inicio: [string, string]; meio: [string, string]; quarto: [string, string] }> = {
+  1: {
+    inicio: ['Surto no Fundão. O campus é aberto: use os prédios altos e segure as pontes. Câmbio.', 'A ilha acordou. Somos poucos ainda; mordam quem anda sozinho.'],
+    meio: ['Metade do tempo no Fundão. Quem está na zona fica; o resto, escolte.', 'Metade do tempo. A ilha já cheira a nós.'],
+    quarto: ['Um quarto da ilha infectado. Feche as pontes antes que atravessem.', 'Um quarto deles já é nós. As pontes não nos seguram.'],
+  },
+  2: {
+    inicio: ['Surto na Cidade do rio. Toda ponte é um gargalo: segure ou derrube. Câmbio.', 'A cidade do rio. Atravessem antes que derrubem as pontes.'],
+    meio: ['Metade do tempo. Conte as pontes que ainda estão de pé e reforce as margens.', 'Metade do tempo. Do outro lado do rio ainda tem carne.'],
+    quarto: ['Um quarto infectado. Se uma margem caiu, salve a outra.', 'Um quarto deles. Uma margem já é nossa.'],
+  },
+  3: {
+    inicio: ['Surto em Copacabana. Rua estreita, prédio colado: sniper no alto e tropa dentro dos prédios. Câmbio.', 'Copacabana. Subimos pelas escadas e entramos pelas janelas.'],
+    meio: ['Metade do tempo em Copacabana. Limpe os prédios andar por andar.', 'Metade do tempo. Os prédios colados nos levam de um teto ao outro.'],
+    quarto: ['Um quarto de Copacabana infectado. Recue para a orla e segure a zona.', 'Um quarto deles. A orla será nossa.'],
+  },
+  4: {
+    inicio: ['Surto na Zona Sul. Várias frentes: não espalhe a tropa demais. Câmbio.', 'A Zona Sul. Abrimos várias frentes; eles não guardam todas.'],
+    meio: ['Metade do tempo na Zona Sul. A Base militar repõe esquadrões; use-a.', 'Metade do tempo. Leme, Ipanema, Lagoa: tudo nos chama.'],
+    quarto: ['Um quarto da Zona Sul infectado. Escolha a frente que ainda dá para salvar.', 'Um quarto deles. Uma frente cai, a outra vem atrás.'],
+  },
+  5: {
+    inicio: ['Surto nas Ilhas. É a maior operação que já fizemos. Guarde reserva para a extração. Câmbio.', 'As Ilhas. Duzentas mil. Começamos devagar e crescemos sem parar.'],
+    meio: ['Uma hora de operação. A extração abre no fim: comece a mover civis para as áreas seguras.', 'Uma hora. Eles já falam em fugir pelo ar.'],
+    quarto: ['Um quarto das Ilhas infectado. A extração pode abrir antes da hora.', 'Um quarto deles. Logo vão correr para os pontos de fuga.'],
+  },
+}
+
 /** o que o guia comenta durante a partida (uma por vez, com espera) */
 export class Comentarista {
   private c: Ctx
   private ant: Hud | null = null
   private soldadosJanela: number[] = []
   private ditos = new Set<string>()
+  private pontes = 0
   constructor(c: Ctx) { this.c = c }
+
+  /** Operacao Extracao (nivel 5): abriu, ponto bloqueado, segunda estrela, metade da meta */
+  private extracao(a: Hud, h: Hud, ex: boolean): void {
+    const x = h.extracao, y = a.extracao
+    if (!x) return
+    if (!y) this.uma('extracao', ex ? 'Operação Extração aberta! Os anéis verdes são os pontos de embarque. Leve civis até lá e guarde cada um. Câmbio.' : 'Eles abriram três pontos de fuga. Cerquem os anéis: cada mordida ali vale o dobro.')
+    const bloq = (z: NonNullable<Hud['extracao']>) => z.pontos.filter((p) => p.estado === 2).length
+    if (y && bloq(x) > bloq(y)) { this.ditos.delete('extr-bloq'); this.uma('extr-bloq', ex ? 'Um ponto de extração está bloqueado! Sem soldado por perto ninguém embarca.' : 'Fechamos um ponto. Ninguém sobe enquanto estivermos lá.') }
+    if (y && y.evacuados < x.duas && x.evacuados >= x.duas) this.uma('extr-duas', ex ? `${x.evacuados} evacuados: duas estrelas garantidas. Continue até a meta.` : 'Muitos escaparam. Cerquem os pontos que restam.')
+    if (y && y.evacuados < x.meta / 2 && x.evacuados >= x.meta / 2) this.uma('extr-meio', ex ? 'Metade da meta de evacuação. Mantenha os pontos limpos.' : 'Metade da fuga deles já subiu. Agora ou nunca.')
+  }
 
   /** fila de uma fala por vez: a que caiu na espera de outra sai depois, enquanto valer */
   private pendente: { id: string; fala: string; ate: number } | null = null
@@ -389,8 +465,16 @@ export class Comentarista {
     const p = this.pendente
     if (p) { if (performance.now() > p.ate) this.pendente = null; else this.uma(p.id, p.fala) }
     const ex = this.c.lado === 'exercito', eu = this.c.eu
-    if (a.fase === FASE_PREP && h.fase === FASE_COMBATE) this.uma('combate', ex ? 'Surto em andamento. Mantenha os civis andando para a zona.' : 'A fome começou. Morda, cresça, espalhe.')
+    const fn = this.c.nivel ? FALAS_NIVEL[this.c.nivel] : undefined, k = ex ? 0 : 1
+    if (a.fase === FASE_PREP && h.fase === FASE_COMBATE) this.uma('combate', fn ? fn.inicio[k] : ex ? 'Surto em andamento. Mantenha os civis andando para a zona.' : 'A fome começou. Morda, cresça, espalhe.')
     if (h.fase !== FASE_COMBATE) return
+    if (fn && a.segundos < h.duracaoS / 2 && h.segundos >= h.duracaoS / 2) this.uma('meio', fn.meio[k])
+    if (fn && a.infectados / (h.civisIniciais || 1) < 0.25 && h.infectados / (h.civisIniciais || 1) >= 0.25) this.uma('quarto', fn.quarto[k])
+    // ponte derrubada (o snapshot das estruturas traz as celulas das pontes caidas)
+    const pontes = this.c.jogo.snapshot?.pontesCaidas.length ?? 0
+    if (pontes > this.pontes) { this.ditos.delete('ponte'); this.uma('ponte', ex ? 'Ponte abaixo. A horda vai ter que dar a volta.' : 'Derrubaram uma ponte. Procuramos outro caminho.') }
+    this.pontes = pontes
+    this.extracao(a, h, ex)
     if (a.infectados === 0 && h.infectados > 0) this.uma('mordida', ex ? 'Primeira mordida confirmada. Agora corre contra o relógio.' : 'O primeiro. Sinta: ele já é nós.')
     // soldados caindo depressa
     this.soldadosJanela.push(h.soldados)

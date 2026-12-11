@@ -1,3 +1,5 @@
+import { fatorPassiva } from './economia.ts'
+import { noSetor } from './setor.ts'
 import { N_MUTACOES, BIOMASSA, DT, C_SALVO, DRONE, G_LIVRE, INF, LIMITE, M_BAIACU, M_CORREDOR, M_ESTALADOR, MUTACOES, PASSOS_POR_S, RAIO_DESCOBRE_SOLDADO, RECARGA, T_CIVIL, T_SOLDADO, T_ZUMBI, Z_CACANDO, Z_CONVOCADO, Z_EMBOSCADA } from './constantes.ts'
 import { entrarPredio, sairPredio } from './predios.ts'
 import { ARV_H, H_CARAPACA, H_CONTAGIO, H_INSTINTO, H_METABOLISMO, H_SIMBIOSE, temNoH } from './arvore.ts'
@@ -28,6 +30,7 @@ export function marcarFoco(m: Mundo, j: number, x: number, y: number): boolean {
   if (meus.length >= LIMITE.focosPorJogador) { m.focos.splice(m.focos.indexOf(meus[0]), 1) }
   const g = m.grade, c = g.cel(x, y)
   if (g.tipo[c] !== G_LIVRE || g.zona[c] > 0) { m.msg(j, 'Foco precisa estar na rua, fora de zona'); return false }
+  if (!noSetor(m.setor, x, y, 60)) { m.msg(j, 'Foco precisa estar no setor'); return false }
   m.focos.push({ x, y, dono: j, oculto: true })
   m.versaoEstruturas++
   return true
@@ -228,7 +231,7 @@ function evolucaoNatural(m: Mundo): void {
 
 export function passoHorda(m: Mundo): void {
   if (m.passo % 10 === 7) evolucaoNatural(m)
-  if (m.passo % 5 === 0) for (const jog of m.jogadores) if (jog.time === TIME_ZUMBI) jog.biomassa += BIOMASSA.porSegundo * 5 * DT * (temNoH(m, jog.id, H_SIMBIOSE) ? ARV_H.simbiose : 1)
+  if (m.passo % 5 === 0) for (const jog of m.jogadores) if (jog.time === TIME_ZUMBI) jog.biomassa += BIOMASSA.porSegundo * (m.cfg.renda ?? 1) * fatorPassiva(m, jog) * 5 * DT * (temNoH(m, jog.id, H_SIMBIOSE) ? ARV_H.simbiose : 1)
   if (m.marcas.length && m.marcas.some((mk) => mk.ate <= m.passo)) { m.marcas = m.marcas.filter((mk) => mk.ate > m.passo); m.versaoEstruturas++ }
   if (m.gritos.length) m.gritos = m.gritos.filter((gg) => gg.ate > m.passo)
 }

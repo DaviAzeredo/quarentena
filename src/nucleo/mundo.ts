@@ -1,7 +1,16 @@
+import { nivelLiberado } from './liberacao.ts'
+import { acharSetor, noSetor, type Setor } from './setor.ts'
+import type { EstadoDoutrina } from './doutrina.ts'
+import { bonusMordida, type EstadoExtracao } from './extracao.ts'
+import { fatorGanho } from './economia.ts'
+import { ARV_H, H_VORACIDADE, R1A1, ARV } from './arvore.ts'
+
+/** 6 direcoes a cada 60 graus e mais 6 deslocadas 30 graus (x, y): focos do anel do Surto Curto */
+const DIR_ANEL = [1, 0, 0.5, 0.866, -0.5, 0.866, -1, 0, -0.5, -0.866, 0.5, -0.866, 0.866, 0.5, 0, 1, -0.866, 0.5, -0.866, -0.5, 0, -1, 0.866, -0.5]
 import {
   C_ABRIGADO, C_CALMO, C_HOLD, C_PANICO, C_SALVO, CEL, DT, G_LIVRE, G_PORTAO, HP, INF, M_COMUM, MUTACOES,
   ATRATOR_GROSSO, HP_PONTE, MAPA_MUITO_GRANDE, PASSOS_POR_S, RENDA, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI, Z_CACANDO,
-  N_MUTACOES, ESTOURO, M_PUSTULENTO,
+  N_MUTACOES, ESTOURO, M_PUSTULENTO, CICLO,
 } from './constantes.ts'
 import { Entidades } from './entidades.ts'
 import { Grade } from './grade.ts'
@@ -22,7 +31,12 @@ import { Reconhecimento } from './reconhecimento.ts'
 export const TIME_EXERCITO = 0
 export const TIME_ZUMBI = 1
 
-export interface JogadorCfg { time: number; humano: boolean }
+export interface JogadorCfg {
+  time: number
+  humano: boolean
+  /** maior nivel que o perfil deste jogador liberou no lado dele (1..5; ausente = tudo aberto). liberacao.ts */
+  liberado?: number
+}
 export interface ConfigPartida {
   semente: number
   populacao: number
@@ -55,6 +69,21 @@ export interface ConfigPartida {
    * calibra pela partida IA contra IA, ferramentas/niveis.ts). Sem ela vale a regra das 2 h (75% seguros).
    */
   metaVivos?: number
+  /**
+   * Surto Curto (setor.ts): raio do setor (m) que recebe civis e focos; o resto do mapa fica vazio.
+   * Ausente = mapa inteiro.
+   */
+  setor?: number
+  /** preparacao com relogio (s): o combate comeca sozinho ao fim, mesmo sem todos no PRONTO */
+  prepS?: number
+  /** escala do ciclo de dia e noite (1 = 10 min de dia e 7 de noite; o Surto Curto condensa) */
+  ciclo?: number
+  /** Operacao Extracao no fim (nivel 5; extracao.ts) */
+  extracao?: boolean
+  /** fator da renda do exercito (por segundo e por abate) e da biomassa por segundo da horda */
+  renda?: number
+  /** dinheiro inicial do exercito (padrao 12000) */
+  dinheiro?: number
 }
 
 export interface Jogador {
@@ -76,6 +105,8 @@ export interface Jogador {
   curaPronta: boolean
   /** mutacoes feitas (o tutorial le) */
   mutacoes: number
+  /** nivel do perfil (1..5): ferramenta de nivel maior fica trancada (liberacao.ts) */
+  liberado: number
 }
 
 /** zona = -1: muro avulso (barra rua, sem zona) */
@@ -253,6 +284,16 @@ export class Mundo {
   holds: Hold[] = []
   corredores: Corredor[] = []
   focos: Foco[] = []
+  /** Surto Curto: o circulo com civis e focos (null = mapa inteiro) */
+  setor: Setor | null = null
+  /** Operacao Extracao (nivel 5; extracao.ts): null ate a janela abrir; campo e alcance da chamada */
+  extracao: EstadoExtracao | null = null
+  extrCampo: Uint16Array | null = null
+  extrAlcance = 0
+  /** doutrina do comandante de cada exercito da IA (indice = jogador; doutrina.ts) */
+  doutrinas: (EstadoDoutrina | undefined)[] = []
+  /** ciclo de dia e noite desta partida (s), CICLO na escala da config */
+  ciclo = { ...CICLO }
   marcas: Marca[] = []
   gritos: Grito[] = []
   frenesis: AreaHorda[] = []
@@ -394,8 +435,8 @@ export class Mundo {
 
     cfg.jogadores.forEach((j, id) => this.jogadores.push({
       id, time: j.time, humano: j.humano, pronto: !j.humano,
-      dinheiro: j.time === TIME_EXERCITO ? 12000 : 0, biomassa: j.time === TIME_ZUMBI ? (cfg.biomassa ?? 40) : 0, recargas: {}, melhorias: [0, 0, 0, 0, 0],
-      arvore: new Uint8Array(15), cargasUsadas: new Uint8Array(5), livre: !(cfg.arvore && j.humano), cura: 0, curaPronta: false, mutacoes: 0,
+      dinheiro: j.time === TIME_EXERCITO ? (cfg.dinheiro ?? 12000) : 0, biomassa: j.time === TIME_ZUMBI ? (cfg.biomassa ?? 40) : 0, recargas: {}, melhorias: [0, 0, 0, 0, 0],
+      arvore: new Uint8Array(15), cargasUsadas: new Uint8Array(5), livre: !(cfg.arvore && j.humano), cura: 0, curaPronta: false, mutacoes: 0, liberado: nivelLiberado(j.liberado),
     }))
     // a horda aprende sem jogador zumbi humano; o exercito, quando e da IA
     const ap = cfg.aprender !== false
@@ -405,9 +446,18 @@ export class Mundo {
     if (cmdH || cmdE) { this.setores = new Setores(this.grossa!); this.setores.construir(this.grade) } else this.setores = null
     this.cmdHorda = cmdH ? new ComandoHorda(this, this.setores!, new Influencia(this.setores!.n)) : null
     this.cmdExercito = cmdE ? new ComandoExercito(this, this.setores!, new Influencia(this.setores!.n), this.jogadores.findIndex((j) => j.time === TIME_EXERCITO && !j.humano)) : null
+    if (cfg.ciclo && cfg.ciclo > 0) for (const k of ['dia', 'tarde', 'noite', 'manha'] as const) this.ciclo[k] = CICLO[k] * cfg.ciclo
+    if (cfg.setor && cfg.setor > 0) this.setor = acharSetor(this.grade.predios, this.grade.W, this.grade.H, CEL, cfg.setor, cfg.semente)
     this.povoar(cfg.populacao)
     // focos do mapa: dos zumbis da IA (visiveis) ate um jogador zumbi escolher os seus
-    for (let k = 0; k + 1 < mapa.focos.length; k += 2) this.focos.push({ x: mapa.focos[k], y: mapa.focos[k + 1], dono: -1, oculto: false })
+    for (let k = 0; k + 1 < mapa.focos.length; k += 2) if (noSetor(this.setor, mapa.focos[k], mapa.focos[k + 1])) this.focos.push({ x: mapa.focos[k], y: mapa.focos[k + 1], dono: -1, oculto: false })
+    // setor com poucos focos do mapa: completa com pontos na rua num anel dentro dele
+    // direcoes em tabela (o nucleo nao usa seno/cosseno: podem variar entre aparelhos)
+    for (let a = 0; this.setor && this.focos.length < 3 && a < 12; a++) {
+      const s = this.setor, rr = s.r * (a >= 6 ? 0.35 : 0.6)
+      const c = this.celulaLivrePerto(s.x + DIR_ANEL[a * 2] * rr, s.y + DIR_ANEL[a * 2 + 1] * rr, (cc) => this.grade.tipo[cc] === G_LIVRE, 80)
+      if (c >= 0) this.focos.push({ x: this.grade.centroX(c), y: this.grade.centroY(c), dono: -1, oculto: false })
+    }
   }
 
   // ---------- utilidades ----------
@@ -429,6 +479,7 @@ export class Mundo {
     for (let c = 0; c < g.tipo.length; c++) {
       if (g.tipo[c] !== G_LIVRE) continue
       const x = c % W, y = (c - x) / W
+      if (this.setor && !noSetor(this.setor, g.centroX(c), g.centroY(c))) continue
       let perto = false
       for (let dy = -1; dy <= 1 && !perto; dy++) for (let dx = -1; dx <= 1; dx++) {
         const nx = x + dx, ny = y + dy
@@ -439,7 +490,7 @@ export class Mundo {
     }
     // a maioria comeca em casa (moradores por predio); o resto na rua
     const emCasa = Math.round(n * EM_CASA)
-    povoarPredios(this, emCasa)
+    povoarPredios(this, emCasa, this.setor ? (p) => noSetor(this.setor, p.cx, p.cy) : undefined)
     const naRua = n - totalMoradores(this)
     if (!calcadas.length) { this.civisIniciais = totalMoradores(this); return }
     for (let k = 0; k < naRua; k++) {
@@ -492,8 +543,10 @@ export class Mundo {
     e.dono[i] = dono; e.timer[i] = 2; e.alvo[i] = -1; e.mira[i] = -1; e.vx[i] = 0; e.vy[i] = 0
     this.nZumbis++
     const jd = this.jogadores[dono]
-    // Voracidade (no 9 da arvore da horda, H_VORACIDADE em arvore.ts): 2 por mordida
-    if (jd && jd.time === TIME_ZUMBI) jd.biomassa += jd.arvore[9] > 0 ? 2 : 1
+    // Voracidade: ARV_H.voracidade por mordida; a faixa da partida escala o ganho (economia.ts)
+    // Operacao Extracao: mordida perto de um ponto aberto rende o dobro (onde o civil estava: rua ou predio)
+    const ext = this.extracao ? bonusMordida(this, e.camada[i] >= 0 ? this.grade.predios[e.camada[i]].cx : e.x[i], e.camada[i] >= 0 ? this.grade.predios[e.camada[i]].cy : e.y[i]) : 1
+    if (jd && jd.time === TIME_ZUMBI) jd.biomassa += (jd.arvore[H_VORACIDADE] > 0 ? ARV_H.voracidade : 1) * fatorGanho(this) * ext
     this.eventos.push(3, e.x[i], e.y[i], e.z[i])
   }
 
@@ -520,7 +573,7 @@ export class Mundo {
   matar(i: number, dono: number): void {
     const e = this.e, t = e.tipo[i]
     if (t === T_VAZIO) return
-    if (t === T_ZUMBI) { this.zumbisMortos++; this.nZumbis--; const j = this.jogadores[dono]; if (j && j.time === TIME_EXERCITO) j.dinheiro += RENDA.porAbate; if (this.mem) this.mem.morteZ(e.x[i], e.y[i], e.sub[i]); if (e.sub[i] === M_PUSTULENTO && e.camada[i] < 0) this.estouros.push(e.x[i], e.y[i], e.dono[i], ESTOURO.raio, ESTOURO.dano, ESTOURO.infecta, 0) }
+    if (t === T_ZUMBI) { this.zumbisMortos++; this.nZumbis--; const j = this.jogadores[dono]; if (j && j.time === TIME_EXERCITO) j.dinheiro += RENDA.porAbate * (this.cfg.renda ?? 1) * fatorGanho(this); if (this.mem) this.mem.morteZ(e.x[i], e.y[i], e.sub[i]); if (e.sub[i] === M_PUSTULENTO && e.camada[i] < 0) this.estouros.push(e.x[i], e.y[i], e.dono[i], ESTOURO.raio, ESTOURO.dano, ESTOURO.infecta, 0) }
     else if (t === T_CIVIL) { this.mortosColateral++; this.nCivis-- }
     else if (t === T_SOLDADO) { this.soldadosPerdidos++; this.nSoldados--; this.tirarDaGuarnicao(i); if (this.mem) this.mem.perdaS(e.x[i], e.y[i]) }
     if (e.camada[i] >= 0 && e.degrau[i] > 0) {
@@ -528,6 +581,17 @@ export class Mundo {
       if (it) it.liberarDegrau(e.andar[i], e.degrau[i])
     }
     e.remover(i)
+  }
+
+  /**
+   * dano que o soldado leva de fato: dentro de predio, com Arquitetura Defensiva do dono, ARV.resistencia
+   * (mordida, cuspe, estouro). Os outros alvos levam o dano inteiro.
+   */
+  danoEm(i: number, dano: number): number {
+    const e = this.e
+    if (e.tipo[i] !== T_SOLDADO || e.camada[i] < 0) return dano
+    const jd = this.jogadores[e.dono[i]]
+    return jd && jd.time === TIME_EXERCITO && jd.arvore[R1A1] > 0 ? dano * ARV.resistencia : dano
   }
 
   ferir(i: number, dano: number, dono: number): void {

@@ -1,3 +1,5 @@
+import { guardandoExtracao } from './extracao.ts'
+import { doutrinaDe } from './doutrina.ts'
 import { C_PANICO, CEL, G_LIVRE, GUARNICOES, HP, INF, NIVEL, OPS, S_POSTO, S_SUBINDO, SINALIZADOR, T_CIVIL, T_SOLDADO, T_ZUMBI, VEL, U_PENTES } from './constantes.ts'
 import { iluminado, visaoSemLuz } from './armadilhas.ts'
 import { CampoJanela, calcularJanela, descerJanela } from './campo.ts'
@@ -43,6 +45,13 @@ export const ESCOLTA_MAX = 350
 const RAIO_TOMADO = 50
 
 const d2 = (x: number, y: number) => x * x + y * y
+/** escolta: [civis minimos, distancia maxima]; o exercito da IA segue a doutrina (Resgate escolta mais) */
+function escolta(m: Mundo, dono: number): [number, number] {
+  const jd = m.jogadores[dono]
+  if (!jd || jd.humano) return [ESCOLTA_MIN, ESCOLTA_MAX]
+  const d = doutrinaDe(m, dono)
+  return [d.escoltaMin, d.escoltaMax]
+}
 
 export function ehMovel(tipo: number): boolean { return tipo === 0 }
 
@@ -336,11 +345,14 @@ function decidir(m: Mundo, gu: Guarnicao): void {
       // patrulha longa: a cada 30 s sem combate reavalia (o alvo pode ter sumido; outro pode estar mais perto)
       else if (gu.patrulha && !gu.escolta && !gu.reabastecer && gu.origem === 0 && gu.calmo > m.emPassos(30)) { gu.calmo = m.emPassos(3) + 2; patrulhar(m, gu, cx, cy) }
     }
+    // guardando um ponto de extracao aberto (nivel 5): fica, sem escoltar nem patrulhar (luta se a horda vier)
+    if (gu.modo === Q_PARADO && m.extracao && guardandoExtracao(m, cx, cy)) return
     // civis em panico em volta e zona para onde ir: escolta (passo mais lento, os civis seguem o soldado)
-    if (!gu.elite && (gu.modo === Q_PARADO || (gu.modo === Q_MOVENDO && gu.patrulha)) && !gu.escolta && !gu.reabastecer && m.fase === FASE_COMBATE && zn === 0 && (m.passo & 3) < 2 && civisEmPanico(m, cx, cy) >= ESCOLTA_MIN) {
+    if (!gu.elite && (gu.modo === Q_PARADO || (gu.modo === Q_MOVENDO && gu.patrulha)) && !gu.escolta && !gu.reabastecer && m.fase === FASE_COMBATE && zn === 0 && (m.passo & 3) < 2 && civisEmPanico(m, cx, cy) >= escolta(m, gu.dono)[0]) {
       // so zona perto (o civil em panico cansa e se acalma longe do perigo; escolta de 1 km tirava a tropa da caca)
       const c = celulaDaZona(m, gu.dono, cx, cy)
-      if (c >= 0 && d2(g.centroX(c) - cx, g.centroY(c) - cy) < ESCOLTA_MAX * ESCOLTA_MAX) { irPara(m, gu, c); gu.escolta = 1; return }
+      const emax = escolta(m, gu.dono)[1]
+      if (c >= 0 && d2(g.centroX(c) - cx, g.centroY(c) - cy) < emax * emax) { irPara(m, gu, c); gu.escolta = 1; return }
     }
     // tropa de rua parada e calma: patrulha (caca a horda perto dos civis, passa nos predios com gente)
     if (gu.modo === Q_PARADO && gu.origem === 0 && m.fase === FASE_COMBATE && m.passo >= gu.proxPatrulha && gu.calmo > m.emPassos(3)) {

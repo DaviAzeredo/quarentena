@@ -1,6 +1,6 @@
 import { NO_ARMADILHA, liberado } from './arvore.ts'
 import {
-  A_C4, A_ESPINHOS, ATRASO_ESPINHOS, DRONE, A_HOLOFOTE, A_MINAS, ARMADILHAS, C4, CEL, CICLO, DT, G_AGUA, G_LIVRE, HP_PONTE, MINA,
+  A_C4, A_ESPINHOS, ATRASO_ESPINHOS, DRONE, A_HOLOFOTE, A_MINAS, ARMADILHAS, C4, CEL, DT, G_AGUA, G_LIVRE, HP_PONTE, MINA,
   SINALIZADOR, T_CIVIL, T_SOLDADO, T_VAZIO, T_ZUMBI, U_NOITE, VISAO_NOITE,
 } from './constantes.ts'
 import { FASE_COMBATE, TIME_EXERCITO, type Armadilha, type Mundo } from './mundo.ts'
@@ -24,12 +24,12 @@ function exercito(m: Mundo, j: number): boolean { return m.timeDe(j) === TIME_EX
 
 /** 1 = dia claro, 0 = noite fechada; rampas lineares no entardecer e no amanhecer */
 export function luzDoDia(m: Mundo): number {
-  const ciclo = CICLO.dia + CICLO.tarde + CICLO.noite + CICLO.manha
+  const C = m.ciclo, ciclo = C.dia + C.tarde + C.noite + C.manha
   const t = m.segundos() % ciclo
-  if (t < CICLO.dia) return 1
-  if (t < CICLO.dia + CICLO.tarde) return 1 - (t - CICLO.dia) / CICLO.tarde
-  if (t < CICLO.dia + CICLO.tarde + CICLO.noite) return 0
-  return (t - CICLO.dia - CICLO.tarde - CICLO.noite) / CICLO.manha
+  if (t < C.dia) return 1
+  if (t < C.dia + C.tarde) return 1 - (t - C.dia) / C.tarde
+  if (t < C.dia + C.tarde + C.noite) return 0
+  return (t - C.dia - C.tarde - C.noite) / C.manha
 }
 
 /** fracao do alcance que a tropa do jogador enxerga sem luz */

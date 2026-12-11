@@ -3,7 +3,7 @@ import type { MapaCompacto } from './mapa.ts'
 import { Simulacao } from './sim.ts'
 import { FASE_COMBATE, TIME_EXERCITO, TIME_ZUMBI } from './mundo.ts'
 import { CUSTO, GUARNICOES, LIMITE } from './constantes.ts'
-import { N_ARVORE, R1, R1A1, R1A2, R1B1, R2, R2A1, R3, SP_MAX, spGasto, validarArvore } from './arvore.ts'
+import { N_ARVORE, R1, R1A1, R1A2, R1B1, R2, R2A1, R3, R3A1, SP_MAX, spGasto, validarArvore } from './arvore.ts'
 
 const predio = (x: number, y: number, a = 6, w = 20) => ({ pts: [x, y, x + w, y, x + w, y + w, x, y + w], andares: a })
 const mapa = (): MapaCompacto => ({
@@ -24,8 +24,11 @@ describe('arvore pre-missao', () => {
     expect(validarArvore(vetor({ [R1]: 1 }))).toBeNull()
     expect(validarArvore(vetor({ [R1A1]: 1 }))).toContain('exige')
     expect(validarArvore(vetor({ [R1]: 2 }))).not.toBeNull()
-    expect(validarArvore(vetor({ [R3]: 31 }))).toContain('30 SP')
-    expect(spGasto(vetor({ [R3]: 4 }))).toBe(4)
+    expect(validarArvore(vetor({ [R3]: 1, [R3A1]: 15 }))).toContain('30 SP')
+    // Etapa 3: Paraquedistas 2 SP por carga, no maximo 3
+    expect(spGasto(vetor({ [R3]: 3 }))).toBe(6)
+    expect(validarArvore(vetor({ [R3]: 3 }))).toBeNull()
+    expect(validarArvore(vetor({ [R3]: 4 }))).toContain('no máximo 3')
   })
 
   it('kit enxuto: sniper e C4 recusados ate liberar; a arvore so muda na preparacao', () => {

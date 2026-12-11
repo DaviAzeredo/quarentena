@@ -1,5 +1,6 @@
 import { ICONE_ARVORE, ICONE_ARVORE_HORDA, iconeEm } from './icones.ts'
 import { ARVORE, ARVORE_HORDA, N_ARVORE, RAMOS, RAMOS_HORDA, SP_MAX, spGasto, validarArvore, type NoArvore } from '../nucleo/arvore.ts'
+import { NIVEL_MAX, NIVEL_NO_EXERCITO, NIVEL_NO_HORDA } from '../nucleo/liberacao.ts'
 
 /*
  * TELA DA ARVORE PRE-MISSAO (radar): tres ramos saindo do centro, cinco nos cada (raiz, A1 -> A2,
@@ -48,6 +49,8 @@ export class TelaArvore {
   aberta = false
   /** SP do nivel desta partida (vem do HUD) */
   sp = SP_MAX
+  /** nivel do perfil deste jogador (1..5): no de nivel maior fica com cadeado (liberacao.ts) */
+  liberado = NIVEL_MAX
 
   constructor(pai: HTMLElement, enviar: (v: number[]) => void, horda = false) {
     this.enviar = enviar
@@ -94,8 +97,11 @@ export class TelaArvore {
     this.desenhar()
   }
 
-  private estado(k: number): 'liberado' | 'disponivel' | 'bloqueado' {
+  private nivelNo(k: number): number { return (this.arv === ARVORE_HORDA ? NIVEL_NO_HORDA : NIVEL_NO_EXERCITO)[k] }
+
+  private estado(k: number): 'liberado' | 'disponivel' | 'bloqueado' | 'trancado' {
     if (this.v[k] > 0) return 'liberado'
+    if (this.nivelNo(k) > this.liberado) return 'trancado'
     const pai = this.arv[k].pai
     if (pai >= 0 && !(this.v[pai] > 0)) return 'bloqueado'
     return spGasto(this.v, this.arv) + this.arv[k].custo <= this.sp ? 'disponivel' : 'bloqueado'
@@ -127,7 +133,7 @@ export class TelaArvore {
         <circle cx="${x}" cy="${y}" r="23" class="aro" pathLength="100" stroke-dasharray="${st === 'liberado' ? (ativa ? Math.min(100, this.v[k] * 20) : 100) : st === 'disponivel' ? 12 : 0} 100" transform="rotate(-90 ${x} ${y})"/>
         <g class="ic">${iconeEm(this.icones[k], x, y, 20)}</g>
         <text x="${x}" y="${y + (nomeEmCima(k) ? -25 : 31)}" class="nm">${no.nome}</text>
-        <text x="${x + 17}" y="${y - 13}" class="sp">${no.custo}</text>
+        ${st === 'trancado' ? `<g class="cad">${iconeEm('cadeado', x + 20, y - 18, 11)}<text x="${x + 25}" y="${y + 4}" class="nv">NV. ${this.nivelNo(k)}</text></g>` : `<text x="${x + 17}" y="${y - 13}" class="sp">${no.custo}</text>`}
         ${ativa && this.v[k] > 0 ? `<text x="${x - 19}" y="${y - 13}" class="qt">×${this.v[k]}</text>` : ''}
       </g>`
       if (ativa && this.v[k] > 0 && !this.soLeitura) svg += `<g class="menos" data-menos="${k}"><circle cx="${x + 22}" cy="${y + 15}" r="9"/><text x="${x + 22}" y="${y + 19}">−</text></g>`
@@ -151,7 +157,9 @@ export class TelaArvore {
     const no = this.arv[this.foco], ativa = no.tipo === 'ativa'
     const tipo = no.tipo === 'passiva' ? 'Passiva' : no.tipo === 'unidade' ? (this.arv === ARVORE_HORDA ? 'Libera colônia' : 'Libera unidade') : 'Habilidade ativa (OPS)'
     const pai = no.pai >= 0 ? ` · exige ${this.arv[no.pai].nome}` : ''
-    box.innerHTML = `<b>${no.nome}</b> <span class="t">${tipo} · ${no.custo} SP${ativa ? ' por carga' : ''}${pai}</span><br>${no.desc}${ativa ? ` <b>Cargas: ${this.v[this.foco]}</b>` : ''}`
+    const nv = this.nivelNo(this.foco)
+    if (nv > this.liberado) { box.innerHTML = `<b>${no.nome}</b> <span class="t cad">Liberado no nível ${nv}</span><br>${no.desc} <small>Vença o nível ${nv - 1} deste lado para liberar.</small>`; return }
+    box.innerHTML = `<b>${no.nome}</b> <span class="t">${tipo} · ${no.custo} SP${ativa ? ' por carga' : ''}${pai}</span><br>${no.desc}${ativa ? ` <b>Cargas: ${this.v[this.foco]}${no.max !== undefined ? ` de ${no.max}` : ''}</b>` : ''}`
   }
 
   private noDe(ev: Event): number {
@@ -177,7 +185,11 @@ export class TelaArvore {
     this.foco = k
     if (this.soLeitura) { this.info(); return }
     const v = this.v.slice(), no = this.arv[k]
-    if (no.tipo === 'ativa') v[k]++
+    if (no.tipo === 'ativa') {
+      // teto de cargas por partida (Paraquedistas: 3)
+      if (no.max !== undefined && v[k] >= no.max) { this.info(); return }
+      v[k]++
+    }
     else if (v[k]) { v[k] = 0; this.tirarFilhos(v, k) }
     else v[k] = 1
     // sem pai comprado: compra o pai junto (se couber)
@@ -191,7 +203,7 @@ export class TelaArvore {
   }
 
   private mudar(v: number[]): void {
-    const erro = validarArvore(v, this.arv, this.sp)
+    const erro = validarArvore(v, this.arv, this.sp, this.liberado)
     if (erro) { this.aviso(erro); this.info(); return }
     for (let k = 0; k < N_ARVORE; k++) this.v[k] = v[k]
     this.enviar(v.slice())

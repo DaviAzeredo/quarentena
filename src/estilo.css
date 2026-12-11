@@ -385,3 +385,35 @@ details summary { cursor: pointer; font-size: 12px; opacity: 0.85; }
 /* celular: campo de texto do menu em foco sobe para o topo (o teclado cobre a metade de baixo) */
 .campo-topo { position: fixed; top: 8px; left: 8px; right: 8px; z-index: 1000; display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: #0b1016; border: 1px solid var(--ac); box-shadow: 0 0 0 100vmax #000c, var(--elev); color: var(--txt); font: 600 14px var(--texto); }
 .campo-topo input { flex: 1; min-width: 0; font: 600 18px var(--texto); min-height: 40px; padding: 0 10px; color: var(--txt); background: #05080b; border: 1px solid var(--ac); border-radius: 4px; outline: none; }
+
+/* desktop (tela larga e alta): cartao largo e a escada em grade, sem rolar a tela. Linha 1: niveis
+   1 a 3; linha 2: Zona Sul e Ilhas mais largos. O celular deitado (altura <= 480) segue nas 2 colunas. */
+@media (min-width: 1000px) and (min-height: 481px) {
+  #menu .cartao { width: min(1080px, 94vw); }
+  #menu .escada { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+  #menu .escada .nivel { grid-column: span 2; min-width: 0; }
+  #menu .escada .nivel:nth-child(n + 4) { grid-column: span 3; }
+  #menu .n-jogar { height: 100%; }
+  #menu .n-txt { min-width: 0; }
+  #menu .n-txt small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #menu .m-guia, #menu .m-topo { max-width: 720px; width: 100%; align-self: center; }
+}
+
+/* Etapa 2: ferramenta acima do nivel do perfil (liberacao.ts). Fica no lugar, apagada, com cadeado e "NV. N"
+   no lugar do custo; o toque mostra a dica em vez de escolher */
+.cmd.trancado { background: #0c1117e6; border-color: #2a323c; border-style: dashed; }
+.cmd.trancado .ic, .cmd.trancado .nm { opacity: 0.4; }
+.cmd.trancado .cs, .cmd.trancado .tk, .cmd.trancado .rc { visibility: hidden; }
+.cmd .cad { grid-column: 2; grid-row: 2; display: flex; align-items: center; gap: 3px; font: 700 10px/1 'JetBrains Mono', monospace; color: #8a96a3; letter-spacing: 0.04em; pointer-events: none; }
+.cmd .cad .icn, .cmd .cad svg { width: 11px; height: 11px; flex: none; }
+.radar .no.trancado circle { fill: #0e1216; stroke: #2a323c; stroke-dasharray: 3 3; } .radar .no.trancado .ic { opacity: 0.3; }
+.radar .no.trancado .nm { fill: #5d6670; } .radar .l.trancado { stroke: #2a323c; stroke-dasharray: 2 4; }
+.radar .cad .nv { font: 700 8px 'JetBrains Mono', monospace; fill: #8a96a3; text-anchor: start; }
+.arv-info .t.cad { color: #f59e0b; }
+
+/* Etapa 2: lado e modo (Campanha / Surto Curto) na mesma faixa, para o menu do desktop nao crescer */
+#menu .m-topo { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#menu .m-modo { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#menu .m-modo button { font-weight: 700; opacity: 0.6; color: #f59e0b; font-size: 12px; }
+#menu .m-modo button.on { opacity: 1; box-shadow: inset 0 -3px 0 currentColor; }
+#menu .membros .nv-lib { font: 700 11px 'JetBrains Mono', monospace; color: #8a96a3; }

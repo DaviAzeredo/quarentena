@@ -1,8 +1,9 @@
+import { doutrinaDe, passoDoutrina } from './doutrina.ts'
 import { A_HOLOFOTE, CEL, DRONE, NIVEL, G_INFANTARIA, G_ATIRADOR, G_METRALHADORA, G_MORTEIRO, G_MURO, G_PORTAO, GUARNICOES, T_CIVIL, T_ZUMBI } from './constantes.ts'
 import { pontoNoPoligono } from './geom.ts'
 import { TIME_EXERCITO, type Guarnicao, type Mundo } from './mundo.ts'
 import { criarBarricada, criarGuarnicao, criarZona, subirNivel } from './estruturas.ts'
-import { criarEsquadrao } from './esquadroes.ts'
+import { criarEsquadrao, moverEsquadrao } from './esquadroes.ts'
 import { pedirBombardeio, pedirDrone, pedirHelicoptero, pedirResgate } from './apoio.ts'
 import { VALIDADE_INFO_S } from './reconhecimento.ts'
 import { criarArmadilha, iluminado, luzDoDia, sinalizador } from './armadilhas.ts'
@@ -71,6 +72,27 @@ export function iaDefesaPreparar(m: Mundo): void {
   }
 }
 
+/** cada ponto de extracao com um esquadrao da IA: o livre mais perto vai; sem nenhum livre, compra um la */
+function guardarExtracao(m: Mundo, j: number): void {
+  const ext = m.extracao!, R = 40
+  const minhas = m.guarnicoes.filter((gg) => gg.ativa && gg.dono === j && gg.movel)
+  const noPonto = (gg: Guarnicao) => ext.pontos.findIndex((p) => (gg.dx - p.x) * (gg.dx - p.x) + (gg.dy - p.y) * (gg.dy - p.y) < R * R)
+  const ocupado = ext.pontos.map(() => false)
+  for (const gg of minhas) { const k = noPonto(gg); if (k >= 0) ocupado[k] = true }
+  for (let k = 0; k < ext.pontos.length; k++) {
+    if (ocupado[k]) continue
+    const p = ext.pontos[k]
+    let melhor: Guarnicao | null = null, dm = Infinity
+    for (const gg of minhas) {
+      if (noPonto(gg) >= 0) continue
+      const d = (gg.dx - p.x) * (gg.dx - p.x) + (gg.dy - p.y) * (gg.dy - p.y)
+      if (d < dm) { dm = d; melhor = gg }
+    }
+    if (melhor) { moverEsquadrao(m, j, melhor.id, p.x, p.y); ocupado[k] = true }
+    else if (m.jogadores[j].dinheiro >= GUARNICOES[0].custo) criarEsquadrao(m, j, p.x, p.y)
+  }
+}
+
 export function iaDefesaPasso(m: Mundo): void {
   if (m.passo % 8 !== 3) return
   const ias = jogadoresIA(m)
@@ -78,11 +100,16 @@ export function iaDefesaPasso(m: Mundo): void {
   const e = m.e, g = m.grade
   for (const j of ias) {
     const jog = m.jogadores[j]
+    // doutrina do comandante (avalia a cada 60 s, com histerese; doutrina.ts): pesa compra e posicao
+    if (!m.cfg.tutorial) passoDoutrina(m, j)
+    const dt = doutrinaDe(m, j)
+    // 0) Operacao Extracao (nivel 5): um esquadrao em cada ponto (sem tropa o ponto nao chama os moradores)
+    if (m.extracao) guardarExtracao(m, j)
     // 1) resgate: teto com gente e zumbi no predio
     if ((jog.recargas.resgate ?? 0) <= m.passo) {
       for (let p = 0; p < m.interiores.length; p++) {
         // so com zumbi que o exercito sabe (soldado no andar ou drone); o pedido exige zona segura
-        if (!m.interiores[p] || m.rec.conhecidos(p, m.passo - m.emPassos(VALIDADE_INFO_S)) === 0 || m.ocCiv[p] + m.ocSold[p] < 4) continue
+        if (!m.interiores[p] || m.rec.conhecidos(p, m.passo - m.emPassos(VALIDADE_INFO_S)) === 0 || m.ocCiv[p] + m.ocSold[p] < dt.resgateMin) continue
         if (pedirResgate(m, j, p)) break
       }
     }
@@ -108,9 +135,9 @@ export function iaDefesaPasso(m: Mundo): void {
       }
     }
     // helicoptero se a horda pressiona uma zona
-    if (n >= 8 && (jog.recargas.helicoptero ?? 0) <= m.passo) pedirHelicoptero(m, j, x, y)
+    if (n >= dt.heliMin && (jog.recargas.helicoptero ?? 0) <= m.passo) pedirHelicoptero(m, j, x, y)
     // bombardeio so sem civil nem muro perto
-    if (n >= 20 && (jog.recargas.bombardeio ?? 0) <= m.passo) {
+    if (n >= dt.bombaMin && (jog.recargas.bombardeio ?? 0) <= m.passo) {
       let seguro = true
       for (let i = 0; i < e.hi && seguro; i++) {
         if (e.tipo[i] !== T_CIVIL || e.camada[i] >= 0) continue
@@ -203,7 +230,7 @@ function prepararNoite(m: Mundo, j: number, pts: number[]): void {
   }
 }
 
-/** esquadroes de rua e predios da zona que a IA mantem */
+/** esquadroes de rua e predios da zona que a IA mantem na Contencao (as doutrinas mudam: doutrina.ts) */
 export const IA_RUA = 4
 export const IA_PREDIO = 2
 function reforcar(m: Mundo, j: number, pts: number[]): void {
@@ -213,10 +240,11 @@ function reforcar(m: Mundo, j: number, pts: number[]): void {
   if (jog.dinheiro < custo + 200 + reserva) return
   const minhas = m.guarnicoes.filter((gg) => gg.ativa && gg.dono === j)
   const rua = minhas.filter((gg) => gg.movel && gg.origem === 0).length
+  const dt = doutrinaDe(m, j)
   let zx = 0, zy = 0
   for (let k = 0; k < pts.length; k += 2) { zx += pts[k]; zy += pts[k + 1] }
   zx /= pts.length / 2; zy /= pts.length / 2
-  if (rua < IA_RUA) {
+  if (rua < dt.rua) {
     // desembarca na borda da zona, de um lado diferente a cada vez
     const r = 52 + 14, lado = (m.passo >> 3) & 3
     const x = zx + (lado === 0 ? r : lado === 1 ? -r : 0), y = zy + (lado === 2 ? r : lado === 3 ? -r : 0)
@@ -224,7 +252,7 @@ function reforcar(m: Mundo, j: number, pts: number[]): void {
   }
   const ocupados = new Set(minhas.filter((gg) => gg.predio >= 0).map((gg) => gg.predio))
   const nPredio = minhas.filter((gg) => gg.movel && gg.origem === 1).length
-  if (nPredio < IA_PREDIO) {
+  if (nPredio < dt.predio) {
     const p = predioMaisAlto(m, (pp) => { const pr = g.predios[pp]; return pontoNoPoligono(pr.cx, pr.cy, pts) }, ocupados)
     if (p >= 0 && criarGuarnicao(m, j, p, G_INFANTARIA, Math.min(3, g.predios[p].andares))) return
   }
@@ -237,9 +265,11 @@ function reforcar(m: Mundo, j: number, pts: number[]): void {
     for (const gg of minhas) if (gg.nivel < menor) menor = gg.nivel
     for (const gg of minhas) if (gg.tipo === pref && gg.nivel < NIVEL.max && gg.nivel <= menor + 1 && (!alvo || gg.nivel < alvo.nivel)) alvo = gg
   }
-  if (!alvo) for (const gg of minhas) if (gg.nivel < NIVEL.max && (!alvo || gg.nivel < alvo.nivel || (gg.nivel === alvo.nivel && alvo.movel && !gg.movel))) alvo = gg
+  // empate de nivel: Contencao e Muralha sobem o posto fixo primeiro (como antes); Resgate, o esquadrao
+  const fixoPrimeiro = dt.postosPrimeiro
+  if (!alvo) for (const gg of minhas) if (gg.nivel < NIVEL.max && (!alvo || gg.nivel < alvo.nivel || (gg.nivel === alvo.nivel && (fixoPrimeiro ? alvo.movel && !gg.movel : !alvo.movel && gg.movel)))) alvo = gg
   if (alvo) { subirNivel(m, j, alvo.id); return }
   // tudo no nivel maximo: mais tropa de rua (ate o dobro)
-  if (rua < 2 * IA_RUA) criarEsquadrao(m, j, zx, zy)
+  if (rua < 2 * dt.rua) criarEsquadrao(m, j, zx, zy)
   void T_ZUMBI
 }

@@ -1,3 +1,4 @@
+import { doutrinaDe } from './doutrina.ts'
 import { A_C4, ARMADILHAS, CEL, G_LIVRE } from './constantes.ts'
 import { Setores, medirInfluencia, type Influencia } from './setores.ts'
 import { ABRIGAR, INF32, distSetores, rolar, type Resultado } from './guerra.ts'
@@ -144,9 +145,12 @@ export class ComandoExercito {
     const p = this.fila.find((q) => !q.feito)
     if (p) { const r = this.rodar(m, p.destinos, p.ponte); p.nota = nota(r); p.sold = r.soldados; p.feito = true; return }
     let melhor: Plano | null = null
-    for (const q of this.fila) if (!melhor || q.nota > melhor.nota) melhor = q
+    // a doutrina pesa os planos (Contencao gosta da frente; Muralha e Altura, de abrigar e da zona)
+    const vies = doutrinaDe(m, this.j).vies
+    const v = (q: Plano) => q.nota + (vies[q.ponte >= 0 ? 'ponte' : q.nome] ?? 0)
+    for (const q of this.fila) if (!melhor || v(q) > v(melhor)) melhor = q
     this.fila = []
-    if (!melhor || melhor.nome === 'nada' || melhor.nota < this.baseNota + MARGEM) return
+    if (!melhor || melhor.nome === 'nada' || v(melhor) < this.baseNota + MARGEM) return
     const aplicada = m.passo >= this.aplicarDesde
     this.decisoes.push({ passo: m.passo, nome: melhor.nome, ganho: melhor.nota - this.baseNota, prevSold: melhor.sold ?? 0, baseSold: this.base!.soldados, aplicada })
     if (aplicada) this.aplicar(m, melhor)

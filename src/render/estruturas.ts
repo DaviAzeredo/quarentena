@@ -224,10 +224,38 @@ function materialIcone(tipo: number, dono: number, nivel: number): THREE.SpriteM
 /** colonia de zumbi comum em vermelho; de especial em ambar (a mesma regra dos pontos) */
 const COR_COLONIA: Record<number, number> = { 0: VERMELHO, [M_CORREDOR]: AMBAR, [M_ESTALADOR]: AMBAR, [M_BAIACU]: AMBAR, 4: AMBAR, 5: AMBAR }
 
-function anel(raio: number, cor: number, opac = 0.9, seg = 48): THREE.LineLoop {
-  const pts: THREE.Vector3[] = []
-  for (let k = 0; k < seg; k++) { const a = (k / seg) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * raio, 0, Math.sin(a) * raio)) }
-  return new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: cor, transparent: true, opacity: opac }))
+/*
+ * Anel e disco no chao/teto: geometria de raio 1 por numero de lados e material por cor e opacidade,
+ * fixos e reaproveitados; o raio vai na escala do objeto. As estruturas sao refeitas a cada versao
+ * (a IA do exercito muda algo quase todo passo): antes cada refazer criava geometria e material novos
+ * para cada anel (~50 KB/s de lixo medido no celular emulado).
+ */
+const GEO_ANEL = new Map<number, THREE.BufferGeometry>(), GEO_DISCO = new Map<number, THREE.BufferGeometry>()
+const MAT_ANEL = new Map<string, THREE.LineBasicMaterial>(), MAT_DISCO = new Map<string, THREE.MeshBasicMaterial>()
+export function anel(raio: number, cor: number, opac = 0.9, seg = 48): THREE.LineLoop {
+  let geo = GEO_ANEL.get(seg)
+  if (!geo) {
+    const pts: THREE.Vector3[] = []
+    for (let k = 0; k < seg; k++) { const a = (k / seg) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a), 0, Math.sin(a))) }
+    geo = fixo(new THREE.BufferGeometry().setFromPoints(pts)); GEO_ANEL.set(seg, geo)
+  }
+  const ch = cor + '|' + opac
+  let mat = MAT_ANEL.get(ch)
+  if (!mat) { mat = fixo(new THREE.LineBasicMaterial({ color: cor, transparent: true, opacity: opac })); MAT_ANEL.set(ch, mat) }
+  const l = new THREE.LineLoop(geo, mat)
+  l.scale.set(raio, 1, raio); l.userData.raio = raio
+  return l
+}
+/** disco deitado (transparente, sem escrever profundidade) */
+export function disco(raio: number, seg: number, cor: number, opac: number): THREE.Mesh {
+  let geo = GEO_DISCO.get(seg)
+  if (!geo) { geo = fixo(new THREE.CircleGeometry(1, seg).rotateX(-Math.PI / 2)); GEO_DISCO.set(seg, geo) }
+  const ch = cor + '|' + opac
+  let mat = MAT_DISCO.get(ch)
+  if (!mat) { mat = fixo(new THREE.MeshBasicMaterial({ color: cor, transparent: true, opacity: opac, depthWrite: false })); MAT_DISCO.set(ch, mat) }
+  const m = new THREE.Mesh(geo, mat)
+  m.scale.set(raio, 1, raio)
+  return m
 }
 
 /** muros, zonas, portoes, setas, holds, focos, guarnicoes, barricadas. Refeito quando a versao muda. */
@@ -355,7 +383,7 @@ export class Estruturas {
     }
     // nevoa da horda: disco cinza-esverdeado (todos veem a nevoa; o exercito nao ve quem esta nela)
     for (const nv of s.nevoas ?? []) {
-      const d = new THREE.Mesh(new THREE.CircleGeometry(nv.r, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x8a9a86, transparent: true, opacity: 0.42, depthWrite: false }))
+      const d = disco(nv.r, 40, 0x8a9a86, 0.42)
       d.position.set(nv.x, 2.5, -nv.y); d.renderOrder = 4
       const r = anel(nv.r, 0xb8c8b0, 0.8, 40); r.position.set(nv.x, 2.6, -nv.y)
       this.grupo.add(d, r)
@@ -363,7 +391,7 @@ export class Estruturas {
     // ninho da horda: teto roxo com anel
     for (const n of s.ninhos ?? []) {
       const p = g.predios[n.predio], r = Math.max(4, Math.min(24, Math.sqrt(p.area) * 0.32))
-      const d = new THREE.Mesh(new THREE.CircleGeometry(r, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: AMBAR_ESC, transparent: true, opacity: 0.85, depthWrite: false }))
+      const d = disco(r, 32, AMBAR_ESC, 0.85)
       d.position.set(p.cx, p.andares * PE_DIREITO + 0.3, -p.cy); d.renderOrder = 3
       const a = anel(r * 1.25, AMBAR, 1, 32); a.position.set(p.cx, p.andares * PE_DIREITO + 0.35, -p.cy)
       this.grupo.add(d, a)
@@ -375,7 +403,7 @@ export class Estruturas {
       if (!c.vista && this.visaoTime !== 1) continue
       const p = g.predios[c.predio], r = Math.max(4, Math.min(24, Math.sqrt(p.area) * 0.3)), cor = COR_COLONIA[c.tipo] ?? AMBAR
       const h = p.andares * PE_DIREITO
-      const d = new THREE.Mesh(new THREE.CircleGeometry(r, 6).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: cor, transparent: true, opacity: c.vista ? 0.8 : 0.5, depthWrite: false }))
+      const d = disco(r, 6, cor, c.vista ? 0.8 : 0.5)
       d.position.set(p.cx, h + 0.3, -p.cy); d.renderOrder = 3
       const a = anel(r * (c.filha ? 1.12 : 1.3), cor, c.filha ? 0.6 : 1, 6); a.position.set(p.cx, h + 0.35, -p.cy)
       const b = anel(r * 0.45, 0x14060c, 0.9, 6); b.position.set(p.cx, h + 0.4, -p.cy)
@@ -389,7 +417,7 @@ export class Estruturas {
       if (!a.vista && this.visaoTime !== 1) continue
       const op = a.vista ? 0.95 : 0.55
       if (a.tipo === 2) {
-        const d = new THREE.Mesh(new THREE.CircleGeometry(12, 28).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: AMBAR_ESC, transparent: true, opacity: 0.5, depthWrite: false }))
+        const d = disco(12, 28, AMBAR_ESC, 0.5)
         d.position.set(a.x, 0.32, -a.y); d.renderOrder = 4
         const r = anel(12, AMBAR, 0.9, 28); r.position.set(a.x, 0.36, -a.y)
         this.grupo.add(d, r)
@@ -437,7 +465,7 @@ export class Estruturas {
     // armadilhas no chao
     for (const a of armadilhas) {
       if (a.tipo === 0) { // espinhos: disco escuro com anel
-        const d = new THREE.Mesh(new THREE.CircleGeometry(a.raio, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x3a2a1a, transparent: true, opacity: 0.75, depthWrite: false }))
+        const d = disco(a.raio, 24, 0x3a2a1a, 0.75)
         d.position.set(a.x, 0.3, -a.y)
         const r = anel(a.raio, 0xd08a3a, 0.9, 24); r.position.set(a.x, 0.35, -a.y)
         this.grupo.add(d, r)
@@ -708,6 +736,7 @@ export class Estruturas {
     MAT_FOGO.opacity = 0.55 + 0.25 * Math.sin(t * 13) * Math.sin(t * 7.3)
     MAT_CHAMA.color.setRGB(1, 0.45 + 0.2 * Math.sin(t * 11), 0.1)
     const s = 1 + 0.15 * Math.sin(t * 4)
-    for (const f of this.focos) f.scale.set(s, 1, s)
+    // laco indexado: roda todo quadro (for...of cria iterador)
+    for (let k = 0; k < this.focos.length; k++) { const f = this.focos[k], r = (f.userData.raio as number) ?? 1; f.scale.set(r * s, 1, r * s) }
   }
 }

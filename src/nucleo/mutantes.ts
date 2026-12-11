@@ -27,7 +27,7 @@ export function cuspir(m: Mundo, i: number, c: number): boolean {
   if (alvo < 0) alvo = soldadoDePosto(m, x, y)
   if (alvo < 0) return false
   if (m.eventos.length < 6000) m.eventos.push(1, x, y, 1.6, e.x[alvo], e.y[alvo], e.z[alvo])
-  const hp = e.hp[alvo] - CUSPE.dano
+  const hp = e.hp[alvo] - m.danoEm(alvo, CUSPE.dano)
   if (hp <= 0) m.infectar(alvo, e.dono[i]); else e.hp[alvo] = hp
   e.vx[i] = 0; e.vy[i] = 0
   e.timer[i] = m.emPassos(CUSPE.cada)
@@ -84,7 +84,7 @@ export function passoEstouros(m: Mundo): void {
     for (const j of lista) {
       if (e.tipo[j] === T_CIVIL) { m.infectar(j, dono); continue }
       if (e.tipo[j] !== T_SOLDADO) continue
-      const hp = e.hp[j] - dano
+      const hp = e.hp[j] - m.danoEm(j, dano)
       if (hp <= 0) m.infectar(j, dono); else e.hp[j] = hp
     }
     if (m.eventos.length < 6000) m.eventos.push(2, x, y, raio)

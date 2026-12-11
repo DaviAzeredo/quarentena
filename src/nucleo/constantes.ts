@@ -7,6 +7,8 @@ export const DEGRAUS = 18 // degraus por andar (2 lances de 9)
  * (o antigo 4x) sem custar 4 passos por tick. Tudo que conta tempo usa segundos -> emPassos. */
 export const DT = 0.4 // s por passo do mundo
 export const PASSOS_POR_S = 1 / DT
+/** ticks do lockstep por segundo real (o relogio solta um lote a cada 100 ms; rede/driver.ts) */
+export const TICKS_POR_S = 10
 
 // tipos de entidade
 export const T_VAZIO = 0
@@ -240,7 +242,7 @@ export const COLONIA = {
   escondidos: 8,
   baiacusVivos: 12,
   limpa: 20,
-  expansao: { cada: 60, raio: 90 },
+  expansao: { cada: 75, raio: 90 },
 }
 
 /**

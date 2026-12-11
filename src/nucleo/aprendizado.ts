@@ -128,12 +128,12 @@ export class Memoria {
 
   /** um passo do mundo: fase do dia e, a cada 16 s, esquece a fase atual e refaz o que se tira dela */
   atualizar(m: Mundo, luz: number): void {
-    const ciclo = CICLO.dia + CICLO.tarde + CICLO.noite + CICLO.manha
+    const C = m.ciclo, ciclo = C.dia + C.tarde + C.noite + C.manha
     const s = m.segundos(), t = s % ciclo
     this.ciclo = Math.floor(s / ciclo)
     const antes = this.fase
     this.fase = luz < 0.3 ? NOITE : DIA
-    this.anoitecendo = this.fase === DIA && t >= CICLO.dia - 60 && t < CICLO.dia + CICLO.tarde
+    this.anoitecendo = this.fase === DIA && t >= C.dia - 60 * (C.dia / CICLO.dia) && t < C.dia + C.tarde
     if (antes !== this.fase) this.aoMudarFase(m)
     if (m.passo - this.ultimoEsquece < ESQUECE) return
     this.ultimoEsquece = m.passo

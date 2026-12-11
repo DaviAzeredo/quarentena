@@ -155,7 +155,7 @@ function decidirZumbi(m: Mundo, i: number, c: number, a: number, st: (typeof MUT
         if (dm < 0.81) {
           m.mordeu(sub)
           if (e.tipo[melhor] === T_CIVIL) m.infectar(melhor, e.dono[i])
-          else { const hp = e.hp[melhor] - st.ataque; if (hp <= 0) m.infectar(melhor, e.dono[i]); else e.hp[melhor] = hp; e.timer[i] = 2 }
+          else { const hp = e.hp[melhor] - m.danoEm(melhor, st.ataque); if (hp <= 0) m.infectar(melhor, e.dono[i]); else e.hp[melhor] = hp; e.timer[i] = 2 }
           // pustulento estoura na mordida (o estouro vai para a fila)
           if (sub === M_PUSTULENTO) m.estourarPustulento(i)
           return
