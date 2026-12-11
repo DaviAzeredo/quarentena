@@ -24,6 +24,31 @@ describe('perfil do aparelho', () => {
     expect(p.niveis.exercito.length).toBe(NIVEIS.length)
   })
 
+  it('Surto Curto tem registro proprio: nao mexe na campanha nem libera nivel, e volta igual do armazem', () => {
+    const a = new Memoria(), pf = new Perfis(a)
+    pf.registrar(fim({ nivel: 1, venceu: true, curto: true }))
+    pf.registrar(fim({ nivel: 1, venceu: false, curto: true }))
+    expect(pf.p.niveis.exercito[0]).toMatchObject({ jogadas: 0, vitorias: 0 })
+    expect(pf.p.totais.exercito.partidas).toBe(0)
+    expect(pf.p.liberado.exercito).toBe(1)
+    expect(pf.p.curto.niveis.exercito[0]).toMatchObject({ jogadas: 2, vitorias: 1, derrotas: 1 })
+    expect(pf.p.curto.totais.exercito).toMatchObject({ partidas: 2, vitorias: 1 })
+    pf.registrar(fim({ nivel: 1, venceu: true }))
+    expect(pf.p.niveis.exercito[0].jogadas).toBe(1)
+    expect(pf.p.curto.niveis.exercito[0].jogadas).toBe(2)
+    const de = new Perfis(a).p
+    expect(de.curto.niveis.exercito[0]).toMatchObject({ jogadas: 2, vitorias: 1 })
+    expect(de.niveis.exercito[0].jogadas).toBe(1)
+    expect(de.ultimas.map((u) => !!u.curto)).toEqual([false, true, true])
+  })
+
+  it('perfil gravado antes do Surto Curto ter registro carrega com o registro dele zerado', () => {
+    const p = normalizar({ niveis: { exercito: [{ jogadas: 3, vitorias: 2 }] }, totais: { exercito: { partidas: 3 } } })
+    expect(p.niveis.exercito[0].jogadas).toBe(3)
+    expect(p.curto.niveis.exercito[0].jogadas).toBe(0)
+    expect(p.curto.totais.exercito.partidas).toBe(0)
+  })
+
   it('migra a chave velha do tutorial: quem ja viu pula a apresentacao e o roteiro completo', () => {
     const a = new Memoria()
     a.setItem('quarentena.tutorial', 'visto')

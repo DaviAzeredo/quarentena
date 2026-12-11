@@ -113,6 +113,8 @@ export interface Hud {
   armadilhasH: { id: number; tipo: number; dono: number; x: number; y: number; vista: boolean; resta: number; armando: number }[]
   /** moradores em casa por predio (a cada ~1 s; nos outros quadros vem vazio) */
   moradores: Int32Array | null
+  /** soldados dentro de cada predio, de qualquer unidade (esquadrao e paraquedista incluidos; a cada ~1 s) */
+  soldadosPredio: Int32Array | null
   emCasa: number
 }
 
@@ -417,6 +419,7 @@ export class Simulacao {
       seguros: this.contagem.salvos + m.resgatados,
       unidades: [],
       moradores: m.tick % 10 === 0 ? m.moradores.slice() : null,
+      soldadosPredio: m.tick % 10 === 0 ? m.ocSold.slice() : null,
       emCasa: totalMoradores(m),
       armadilhas: m.armadilhas.filter((a) => a.ativa).map((a) => ({ id: a.id, tipo: a.tipo, dono: a.dono, x: a.x, y: a.y, cargas: a.cargas, max: ARMADILHAS[a.tipo].durabilidade })),
       colonias: m.coloniasH.map((c) => ({ id: c.id, predio: c.predio, tipo: c.tipo, dono: c.dono, vida: m.predioHp[c.predio] < 0 ? 1 : m.predioHp[c.predio] / predioHpMax(m, c.predio), prox: Math.max(0, (passoDaLeva(c) - m.passo) / PASSOS_POR_S), cada: cadaColonia(m, c.dono, c.tipo, c.nivel), filha: c.filha, vista: c.vista, nivel: c.nivel, evoluir: precoEvoluir(m, c) })),

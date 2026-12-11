@@ -414,6 +414,8 @@ export class Interface {
 
   /** ultima contagem de moradores por predio (chega a cada ~1 s) */
   private moradores: Int32Array | null = null
+  /** ultima contagem de soldados dentro de cada predio (chega a cada ~1 s) */
+  private soldadosPredio: Int32Array | null = null
 
   private barraAlt = -1
   /** elementos fixos do topo (consulta uma vez; refaz se o topo for redesenhado) */
@@ -489,6 +491,7 @@ export class Interface {
 
   private atualizarTopo(h: Hud): void {
     if (h.moradores) this.moradores = h.moradores
+    if (h.soldadosPredio) this.soldadosPredio = h.soldadosPredio
     if (!this.obsBarra && typeof ResizeObserver === 'function') {
       this.obsBarra = new ResizeObserver(() => this.medirBarra())
       this.obsBarra.observe(this.comando)
@@ -1128,7 +1131,9 @@ export class Interface {
     const portaHp = (() => { const l = h.portas; for (let i = 0; i < l.length; i += 2) if (l[i] === p) return l[i + 1]; return 0 })()
     const patamares: string[] = []
     { const l = h.patamares; for (let i = 0; i < l.length; i += 3) if (l[i] === p) patamares.push(`${l[i + 1]}º`) }
-    const ocup = aqui.reduce((s, u) => s + u.soldados, 0)
+    // todo soldado dentro (esquadrao e paraquedista tambem), nao so as guarnicoes fixas; na preparacao
+    // o nucleo ainda nao contou quem esta dentro, e vale a soma das guarnicoes postas
+    const ocup = Math.max(aqui.reduce((s, u) => s + u.soldados, 0), this.soldadosPredio?.[p] ?? 0)
     const lista = aqui.map((u) => `<button data-a="u${u.id}" class="unid">${NOME_UNIDADE[u.tipo]} <small>nv ${u.nivel} · ${u.andar === pr.andares ? 'teto' : u.andar + 'º'}</small></button>`).join('')
     const emComb = h.fase === FASE_COMBATE
     const esp = h.especiais.find((s) => s.predio === p), eu = h.jogadores[this.meuIndice]

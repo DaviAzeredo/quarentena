@@ -46,7 +46,8 @@ button {
   box-shadow: inset 0 1px 0 #ffffff14, inset 0 -2px 0 #0007, 0 1px 0 #000a;
   transition: transform 0.07s, filter 0.12s, border-color 0.12s;
 }
-button:not(:disabled):hover { border-color: var(--oliva-cl); filter: brightness(1.12); }
+/* hover so com mouse: no toque o ultimo botao tocado ficava "em hover" e parecia selecionado */
+@media (hover: hover) and (pointer: fine) { button:not(:disabled):hover { border-color: var(--oliva-cl); filter: brightness(1.12); } }
 button:not(:disabled):active { transform: translateY(1px) scale(0.96); filter: brightness(1.35); }
 button:disabled { opacity: 0.3; filter: grayscale(1); }
 button.on { background: var(--placa-on); border-color: var(--ac); color: #fff; box-shadow: inset 0 0 0 1px var(--ac), inset 0 1px 0 #fff2, 0 0 10px color-mix(in srgb, var(--ac) 35%, transparent); }
@@ -383,7 +384,8 @@ input[type=range] { accent-color: var(--ac); }
 .topo .relogio, .topo .st, .topo .ceu, .orcamento, .topo .vel, .topo .menu { box-shadow: var(--borda-in); }
 .topo .relogio, .topo .st, .topo .ceu { background: var(--ruido), linear-gradient(180deg, #16202ad9, #0b1016e6); border-color: #253341; }
 button { transition: transform 0.18s var(--suave), filter 0.18s var(--suave), border-color 0.18s var(--suave), box-shadow 0.25s var(--suave), background-color 0.2s; }
-button:not(:disabled):hover { border-color: var(--ac); box-shadow: var(--borda-in), 0 0 0 1px color-mix(in srgb, var(--ac) 35%, transparent), 0 0 14px color-mix(in srgb, var(--ac) 22%, transparent); }
+/* hover so com mouse e sem o brilho do selecionado (.on): so a borda */
+@media (hover: hover) and (pointer: fine) { button:not(:disabled):hover { border-color: color-mix(in srgb, var(--ac) 60%, transparent); } }
 button.on { box-shadow: inset 0 0 0 1px var(--ac), var(--borda-in), 0 0 14px color-mix(in srgb, var(--ac) 40%, transparent); }
 
 /* vidro (blur 12px) so no desktop: no celular o blur sobre o WebGL custaria quadro */
@@ -423,7 +425,7 @@ button.on { box-shadow: inset 0 0 0 1px var(--ac), var(--borda-in), 0 0 14px col
 
 /* cards da barra: tecla visivel, barra de recarga no pe, sobe no hover */
 .cmd { transition: transform 0.22s var(--suave), border-color 0.2s, box-shadow 0.25s var(--suave); background: var(--ruido), linear-gradient(180deg, #17212bd9, #0c1117e6); border-color: #243240; }
-.cmd:not(:disabled):hover { transform: translateY(-2px); }
+@media (hover: hover) and (pointer: fine) { .cmd:not(:disabled):hover { transform: translateY(-2px); } }
 .cmd::after { content: ''; position: absolute; left: 4px; right: 4px; bottom: 2px; height: 2px; pointer-events: none; background: linear-gradient(90deg, color-mix(in srgb, var(--ac) 70%, transparent) calc((1 - var(--recarga, 0)) * 100%), #ffffff14 0); }
 .cmd:disabled::after { background: #ffffff10; }
 .cmd .tk { font: 700 8.5px/1 var(--num); opacity: 0.85; color: var(--txt2); padding: 1px 2px; border: 1px solid #ffffff22; border-radius: 2px; background: #0007; }
@@ -474,7 +476,7 @@ button.on { box-shadow: inset 0 0 0 1px var(--ac), var(--borda-in), 0 0 14px col
 #menu .m-fundo svg { width: 100%; height: 100%; }
 #menu .cartao { box-shadow: var(--borda-in); background: var(--ruido), linear-gradient(180deg, #0f141ae6, #090c10f2); }
 #menu .n-jogar { overflow: hidden; transition: transform 0.25s var(--suave), border-color 0.2s, background 0.3s; background: var(--ruido), linear-gradient(180deg, #151d26e6, #0b1016f0); }
-#menu .n-jogar:not(:disabled):hover { transform: translateX(3px); background: linear-gradient(100deg, color-mix(in srgb, var(--ac) 20%, transparent), transparent 45%), var(--ruido), linear-gradient(180deg, #151d26e6, #0b1016f0); }
+@media (hover: hover) and (pointer: fine) { #menu .n-jogar:not(:disabled):hover { transform: translateX(3px); background: linear-gradient(100deg, color-mix(in srgb, var(--ac) 20%, transparent), transparent 45%), var(--ruido), linear-gradient(180deg, #151d26e6, #0b1016f0); } }
 #menu .n-mapa { position: relative; flex: 0 0 auto; width: 88px; height: 58px; color: var(--ac); background: #061016; border: 1px solid #23404a; clip-path: var(--chanfro-p); }
 #menu .n-mapa svg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.75; }
 #menu .n-mapa .n-num { position: absolute; left: 0; bottom: 0; width: 30px; height: 26px; font-size: 16px; }

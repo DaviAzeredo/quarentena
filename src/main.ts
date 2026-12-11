@@ -36,7 +36,7 @@ const params = new URLSearchParams(location.search)
 /** nivel liberado do perfil [exercito, horda]: vai na sala para trancar o que ainda nao abriu */
 const meuLib = (): [number, number] => [perfis.p.liberado.exercito, perfis.p.liberado.horda]
 let ladoMenu: Lado = 'exercito'
-/** menu: campanha (sobe a escada) ou Surto Curto (12 min num setor, nao grava) */
+/** menu: campanha (sobe a escada) ou Surto Curto (12 min num setor, registro proprio no perfil) */
 let modoMenu: 'campanha' | 'curto' = 'campanha'
 
 async function carregarMapa(id: string, semente: number): Promise<MapaCompacto> {
@@ -72,7 +72,7 @@ async function iniciarPartida(cfgSala: ConfigSala, membros: MembroSala[], meuIdx
   const lado = ladoDe(membros[meuIdx]?.time)
   const nv = cfgSala.nivel ?? 0
   const curto = !!cfgSala.curto
-  const registrar = op.registrar !== false && nv > 0 && !curto
+  const registrar = op.registrar !== false && nv > 0
   let relogio: Relogio | null = null
   const assinaturas = new Map<number, number>()
   const saida = (k: string, a: number[]) => {
@@ -115,7 +115,7 @@ async function iniciarPartida(cfgSala: ConfigSala, membros: MembroSala[], meuIdx
     const venceu = !abandonou && !!h.resultado && h.resultado.vencedor === membros[meuIdx]?.time
     const r = perfis.registrar({
       lado, nivel: nv, venceu, estrelas: h.resultado?.estrelas ?? 0, segundos: h.segundos,
-      salvos: h.seguros, infectados: h.infectados, abatidos: h.zumbisMortos,
+      salvos: h.seguros, infectados: h.infectados, abatidos: h.zumbisMortos, curto,
     })
     if (!abandonou) mostrarFimNivel(h, venceu, r.liberou)
   }
@@ -132,7 +132,7 @@ async function iniciarPartida(cfgSala: ConfigSala, membros: MembroSala[], meuIdx
     extra.className = 'fim-nivel'
     extra.innerHTML = `<div class="fim-guia ${p.classe}"><div class="g-retrato">${p.retrato}</div><p><b>${p.nome}:</b> ${fala}</p></div>
       ${prox ? `<p class="liberou">${icone('cadeado')} Nível ${prox.n} liberado: <b>${prox.nome}</b> · ${prox.sp} SP</p>` : ''}
-      <p class="mini">Nível ${nv} · ${fmtTempo(h.segundos)}</p>`
+      <p class="mini">${curto ? 'Surto Curto · ' : ''}Nível ${nv} · ${fmtTempo(h.segundos)}</p>`
     caixa.prepend(extra)
     if (prox && papel === 'solo') {
       const b = document.createElement('button')
@@ -202,7 +202,7 @@ async function iniciarPartida(cfgSala: ConfigSala, membros: MembroSala[], meuIdx
 /** comeca um nivel no solo */
 function comecarNivel(n: number, lado: Lado, guiaCompleto = false, registrar = true, curto = false): void {
   telaCheia()
-  // atalho de teste (registrar false) joga com tudo aberto; o Surto Curto tranca pelo perfil mas nao grava
+  // atalho de teste (registrar false) joga com tudo aberto; o Surto Curto tranca pelo perfil e grava no registro dele
   iniciarPartida(curto ? salaDoSurto(n) : salaDoNivel(n), [{ id: 0, time: lado === 'horda' ? TIME_ZUMBI : TIME_EXERCITO, nome: 'Você', ...(registrar ? { lib: meuLib() } : {}) }], 0, 'solo', undefined, undefined, undefined, { guiaCompleto, registrar })
 }
 
@@ -229,7 +229,7 @@ function mostrarMenu(): void {
   menu.dataset.lado = lado
   const curto = modoMenu === 'curto'
   const cards = NIVEIS.map((nv) => {
-    const r = p.niveis[lado][nv.n - 1], aberto = nv.n <= p.liberado[lado]
+    const r = (curto ? p.curto : p).niveis[lado][nv.n - 1], aberto = nv.n <= p.liberado[lado]
     const est = lado === 'exercito' && r.vitorias ? `<span class="n-est">${[0, 1, 2].map((k) => `<i class="${k < r.estrelas ? 'ganha' : ''}">${icone('estrela')}</i>`).join('')}</span>` : ''
     const rec = !aberto ? `${icone('cadeado')} Vença o nível ${nv.n - 1}` : r.jogadas ? `${est} ${r.vitorias} vitória${r.vitorias === 1 ? '' : 's'} de ${r.jogadas}${lado === 'horda' && r.melhorS ? ' · melhor ' + fmtTempo(r.melhorS) : ''}` : 'Nunca jogado'
     const novo = aberto && !r.jogadas && nv.n === p.liberado[lado]
@@ -242,7 +242,7 @@ function mostrarMenu(): void {
       ${nv.n === 1 && p.guia[lado].roteiro1 ? '<button class="n-guia" data-guia="1" title="Jogar o nível 1 com o guia completo">com guia</button>' : ''}
     </div>`
   }).join('')
-  const t = p.totais[lado]
+  const t = (curto ? p.curto : p).totais[lado]
   menu.innerHTML = `<div class="m-fundo">${FUNDO_MENU}</div><div class="cartao"><span class="hud-cod">SYS.SEC // RJ-01</span>
     <div class="logo">${icone('biohazard', 'logo-ic')}<h1>QUARENTENA</h1><span class="carimbo">ZONA RESTRITA</span></div><p class="sub">Contenha o surto. Salve a cidade. Ou devore-a.</p>
     <div class="m-topo"><div class="m-lados"><button data-lado="exercito" class="azul${lado === 'exercito' ? ' on' : ''}">${icone('capacete')}<span>Exército</span></button><button data-lado="horda" class="verde${lado === 'horda' ? ' on' : ''}">${icone('biohazard')}<span>Horda</span></button></div>
@@ -272,7 +272,7 @@ function marcarApresentado(): void { if (!perfis.p.apresentado) { perfis.p.apres
 function menuPerfil(): void {
   const p = perfis.p
   const linha = (l: Lado) => { const t = p.totais[l]; return `<tr><td>${l === 'horda' ? '<b class="verde">Horda</b>' : '<b class="azul">Exército</b>'}</td><td>nível ${p.liberado[l]}/${NIVEIS.length}</td><td>${t.vitorias}/${t.partidas}</td><td>${(l === 'horda' ? t.infectados : t.salvos).toLocaleString('pt-BR')}</td></tr>` }
-  const ult = p.ultimas.slice(0, 6).map((u) => `<li>${u.venceu ? '✔' : '✘'} ${u.lado === 'horda' ? 'Horda' : 'Exército'} · Nível ${u.nivel} · ${fmtTempo(u.segundos)} · ${new Date(u.quando).toLocaleDateString('pt-BR')}</li>`).join('')
+  const ult = p.ultimas.slice(0, 6).map((u) => `<li>${u.venceu ? '✔' : '✘'} ${u.lado === 'horda' ? 'Horda' : 'Exército'} · ${u.curto ? 'Surto Curto · ' : ''}Nível ${u.nivel} · ${fmtTempo(u.segundos)} · ${new Date(u.quando).toLocaleDateString('pt-BR')}</li>`).join('')
   menu.innerHTML = `<div class="m-fundo">${FUNDO_MENU}</div><div class="cartao"><span class="hud-cod">SYS.SEC // RJ-01</span>
     <h2>Perfil deste aparelho</h2>
     <table class="perfil"><tr><th></th><th>Liberado</th><th>Vitórias</th><th>Salvos / infectados</th></tr>${LADOS.map(linha).join('')}</table>

@@ -172,7 +172,7 @@ export const CUSTO = {
 
 export const LIMITE = {
   zonasPorJogador: 3,
-  areaZona: 60000, // m2
+  areaZona: 150000, // m2 (60 mil era um quadrado de ~245 m: pequeno demais, relato do David 2026-12-10)
   verticesZona: 24,
   portoesPorZona: 4,
   holdsPorJogador: 4,
